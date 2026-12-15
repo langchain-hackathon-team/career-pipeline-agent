@@ -1,0 +1,29 @@
+[project]
+name = "career-pipeline-agent"
+version = "0.1.0"
+description = "Deep Agents 기반 취준 파이프라인 비서"
+requires-python = ">=3.11"
+# 버전은 첫 설치 후 확인해서 고정합니다.
+dependencies = [
+  "deepagents",
+  "langgraph",
+  "langchain",
+  "langsmith",
+  "pydantic>=2",
+  "python-dotenv",
+]
+
+[project.optional-dependencies]
+app = ["streamlit"]
+dev = ["pytest"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
