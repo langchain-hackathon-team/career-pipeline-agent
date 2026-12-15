@@ -34,6 +34,21 @@ pytest
 - 판단 결과·workspace 파일·규칙 도구·로그 형식을 바꾸려면 역할 분담 문서를 먼저 고치고 알립니다.
 - `.env`와 실제 개인정보(진짜 이력서, 실제 메일)는 커밋하지 않습니다. `workspace/`에는 가상 데이터만 둡니다.
 
+### Linear 이슈 번호(CPA) 규칙
+
+모든 작업은 [Linear 프로젝트 "해커톤 제출"](https://linear.app/limdoyu/project/해커톤-제출-42ed31778f92)의 `CPA-번호` 이슈 하나에 연결합니다. 번호가 들어가야 Linear에서 이슈 상태가 자동으로 바뀝니다.
+
+| 어디에 | 규칙 | 예시 |
+| --- | --- | --- |
+| 브랜치 | Linear 이슈에서 `Cmd + Shift + .`로 복사한 이름을 그대로 씁니다 | `ehdbfkfrk/cpa-6-create_deep_agent-...` |
+| 커밋 메시지 | 맨 앞에 이슈 번호를 붙입니다 | `CPA-12 check_cooldown 구현` |
+| PR 제목 | 맨 앞에 이슈 번호를 붙입니다 | `CPA-12 침묵 규칙 도구 4개` |
+| PR 설명 | 이 PR로 이슈가 끝나면 `Closes`를 씁니다 | `Closes CPA-12` |
+
+- 브랜치나 PR이 생기면 이슈가 In Progress로, PR이 병합되면 Done으로 바뀝니다.
+- 이슈를 끝내지 않는 중간 PR은 `Closes` 대신 `Part of CPA-12`처럼 번호만 적습니다.
+- 한 PR에는 이슈 하나만 담습니다. 맞는 이슈가 없으면 Linear에 먼저 만들고 시작합니다.
+
 ## 관련 문서
 
 - [해커톤 기획안](https://claude.ai/artifact/E9UeKqJmh2WBT7ZyNuzAZj)
