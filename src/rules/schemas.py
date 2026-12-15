@@ -15,7 +15,7 @@ class Evidence(BaseModel):
 
 
 class Decision(BaseModel):
-    """에이전트의 최종 판단. 2번이 채점하고 4번이 화면에 표시한다."""
+    """에이전트의 최종 판단. 회귀 채점 코드가 기대 결과와 비교하고, 화면에 표시한다."""
     decision: Literal["ACT", "DEFER", "SILENT"]
     rule: Rule | None
     summary: str

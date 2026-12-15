@@ -1,6 +1,6 @@
 """침묵 규칙 4개. 각 함수는 GateResult를 돌려준다.
 
-에이전트에 연결할 때는 1번이 langchain의 @tool로 감싼다.
+에이전트에 연결할 때는 langchain의 @tool로 감싼다 (CPA-7).
 """
 from .schemas import GateResult
 
