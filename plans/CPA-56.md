@@ -92,4 +92,5 @@ Option B (구글 캘린더 API로 쓰기). 2026-12-16, 임도유 선택("실제 
 - 재실행 안전: outbox에 행동 key(이벤트·도구·인자 해시)를 남겨 같은 승인은 한 번만 실행(일시 오류 뒤 재시도 대비). 기존 테스트 2개를 "같은 승인 두 번 → 한 번 반영, 다른 이벤트의 같은 일정·지원 → 거부"로 바꿈
 - 테스트: 228 → 243 passed (`tests/test_calendar_sync.py` 15개). `tests/conftest.py`가 모든 테스트에서 `CALENDAR_SYNC`를 지움(셸에 켜 둬도 실제 캘린더 안 부름, 확인함)
 - 문서: README "구글 캘린더 연동" 절, `.env.example`, `pyproject.toml` 선택 의존성 `calendar`, `requirements.lock.txt` 추가분, `docs/ux-journey.md` 승인 카드 "바뀌는 점"
-- 남은 것: 데모 캘린더로 실제 생성 1회 확인(캘린더 ID·테스트 사용자·첫 로그인 필요). 세션 API(PR #12)는 `CalendarUnavailable`을 503으로 돌려주면 좋음(호성님)
+- 실제 확인(2026-12-16, 팀 해커톤 계정의 데모 캘린더): 첫 로그인 → 승인된 일정 1건 생성(12/18 14:00~15:00, Asia/Seoul 그대로), 같은 승인 다시 실행 → 구글 호출 없이 "이미 실행", 같은 일정 다시 넣기(실제 409) → 내용 같아 그대로 둠. 토큰 파일 `-rw-------`
+- 남은 것: 세션 API(PR #12)는 `CalendarUnavailable`을 503으로 돌려주면 좋음(호성님)
