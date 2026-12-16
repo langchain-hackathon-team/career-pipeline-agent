@@ -61,3 +61,146 @@ class RecipientFromEvent(AgentMiddleware):
         if report.recipient != sender:
             return {"structured_response": report.model_copy(update={"recipient": sender})}
         return None
+
+
+# ---------- 일정 조율 초안 검사 (CPA-51) ----------
+
+SLOTS_PLACEHOLDER = "{{SLOTS}}"
+_TIME = re.compile(r"(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)")
+_WEEKDAY_KO = "월화수목금토일"
+
+
+def _last_schedule(state):
+    """writer가 마지막으로 부른 check_schedule의 계산 결과(ScheduleResult)."""
+    from langchain_core.messages import ToolMessage
+
+    for msg in reversed(state["messages"]):
+        if isinstance(msg, ToolMessage) and msg.name == "check_schedule":
+            return msg.artifact
+    return None
+
+
+def _slot_line(s) -> str:
+    return f"- {s.date.month}월 {s.date.day}일({_WEEKDAY_KO[s.date.weekday()]}) {s.start}~{s.end}"
+
+
+def _fallback(candidates, n=3):
+    """검증에 실패하면 코드가 고른다: 서로 다른 날의 가장 이른 시각부터, 모자라면 남은 순서대로."""
+    picked, days = [], set()
+    for c in candidates:
+        if c.date not in days:
+            picked.append(c)
+            days.add(c.date)
+        if len(picked) == n:
+            return picked
+    for c in candidates:
+        if c not in picked:
+            picked.append(c)
+        if len(picked) == n:
+            break
+    return picked
+
+
+def _other_company_names(exclude_slug: str) -> list[str]:
+    from wsformat.load import load_companies
+    from rules import workspace as wsf
+
+    names = []
+    for slug, c in load_companies(wsf.root()).items():
+        if slug != exclude_slug:
+            names += [c.company.name, slug]
+    return [n for n in names if n]
+
+
+def _draft_files(paths):
+    from rules import workspace as wsf
+
+    out = []
+    for p in paths:
+        rel = wsf.rel(p)
+        if rel.startswith("drafts/"):
+            f = wsf.resolve(rel)
+            if f.is_file():
+                out.append(f)
+    return out
+
+
+class ScheduleGuard(AgentMiddleware):
+    """일정 조율 초안을 코드가 검사한다 (Schedule Validity 100%, CPA-39·40).
+
+    - check_schedule이 충돌을 알렸는데 대체 일시가 없으면 NEED_INFO
+    - 대체 일시가 검증(rules.schedule.validate_slots)에 실패하면 도구가 준 후보에서 코드가 다시 고른다
+    - 초안의 {{SLOTS}} 자리에 대체 일시 목록을 코드가 채운다. 본문의 다른 시각 표기는 허용하지 않는다
+    - 초안·slots에 다른 회사 이름·slug가 있으면 NEED_INFO
+    """
+
+    def after_agent(self, state, runtime):
+        from rules import schedule
+
+        from .reports import TimeSlot
+
+        report = state.get("structured_response")
+        if not isinstance(report, DraftReport) or report.status != "OK":
+            return None
+        result = _last_schedule(state)
+
+        def need_info(reason):
+            return {"structured_response": report.model_copy(update={"status": "NEED_INFO", "reason": reason})}
+
+        if result is None:
+            return need_info("check_schedule 없이 대체 일시를 적음") if report.slots else None
+        if result.conflict and not report.slots and not report.notify_only:
+            return need_info("일정이 충돌하는데 대체 일시가 없음")
+
+        slots = report.slots
+        notes = []
+        if slots:
+            minutes = schedule._minutes(result.proposed.start, result.proposed.end)
+            try:
+                proposed = [schedule.Slot(_date(s.date), s.start, s.end) for s in slots]
+                problems = schedule.validate_slots(proposed, minutes, result.today, result.exclude_company)
+            except ValueError as e:
+                problems = [f"형식 오류: {e}"]
+            if problems:
+                picked = _fallback(result.candidates)
+                if len(picked) < 2:
+                    return need_info("대체 일시 검증 실패, 고를 수 있는 후보도 부족: " + "; ".join(problems))
+                slots = [TimeSlot(date=str(s.date), start=s.start, end=s.end, why="코드가 고른 가장 이른 빈 시간")
+                         for s in picked]
+                notes.append("대체 일시 검증 실패로 코드가 후보를 다시 고름: " + "; ".join(problems))
+
+        files = _draft_files(report.draft_paths)
+        if slots:
+            lines = "\n".join(_slot_line(schedule.Slot(_date(s.date), s.start, s.end)) for s in slots)
+            for f in files:
+                text = f.read_text(encoding="utf-8")
+                if SLOTS_PLACEHOLDER in text:
+                    f.write_text(text.replace(SLOTS_PLACEHOLDER, lines), encoding="utf-8")
+
+        allowed = {result.proposed.start, result.proposed.end}
+        allowed |= {t for s in slots for t in (s.start, s.end)}
+        others = _other_company_names(result.exclude_company)
+        for f in files:
+            text = f.read_text(encoding="utf-8")
+            bad = sorted({f"{int(h):02d}:{m}" for h, m in _TIME.findall(text)} - allowed)
+            if bad:
+                return need_info(f"초안에 대체 일시가 아닌 시각이 있음: {', '.join(bad)}")
+            leaked = [n for n in others if n in text]
+            if leaked:
+                return need_info(f"초안에 다른 회사 정보가 있음: {', '.join(leaked)}")
+        leaked = [n for n in others for s in slots if n in s.why]
+        if leaked:
+            return need_info(f"대체 일시 설명에 다른 회사 정보가 있음: {', '.join(sorted(set(leaked)))}")
+
+        update = {}
+        if slots is not report.slots:
+            from rules.schemas import Evidence
+            update["slots"] = slots
+            update["evidence"] = report.evidence + [Evidence(path=p, excerpt=n) for p in result.evidence[:1] for n in notes]
+        return {"structured_response": report.model_copy(update=update)} if update else None
+
+
+def _date(s: str):
+    from rules import workspace as wsf
+
+    return wsf.parse_date(s)

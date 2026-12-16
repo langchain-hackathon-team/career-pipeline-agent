@@ -113,3 +113,51 @@ def run_gate(event_path: str, company_slug: str, job_id: str, today: str,
     report = gate(event_path, company_slug, job_id, today, deadline=deadline,
                   process_weeks=process_weeks, company_type=company_type)
     return report.model_dump_json(), report
+
+
+# ---------- 일정 충돌·가용 시간 (CPA-51) ----------
+
+_KIND_LABEL = {"test": "테스트·과제", "interview": "면접", "document": "서류", "prep": "준비", "other": "기타"}
+
+
+def _masked(c) -> str:
+    """LLM이 보는 충돌 설명. 다른 회사 이름·전형은 넣지 않는다(CPA-39: 다른 회사 전형 정보 노출 금지)."""
+    what = f"기존 일정({_KIND_LABEL.get(c.kind, '기타')}"
+    return what + (f" 기간, {c.period_end}까지)" if c.period_end else ")")
+
+
+def schedule_check(event_path: str, date_: str, start: str, end: str, today: str):
+    """(LLM에 보낼 dict, ScheduleResult | None). 입력 오류면 결과 없이 error만."""
+    from rules import schedule
+    from rules import workspace as wsf
+
+    try:
+        ev, _, _ = checks.read_event(event_path)
+        company = checks.find_company(ev.company)
+        result = schedule.check(wsf.parse_date(date_), start, end or None, wsf.parse_date(today),
+                                exclude_company=company.slug if company else "")
+    except (ValueError, FileNotFoundError, OSError, TypeError, KeyError) as e:
+        return {"error": f"입력 오류: {str(e).splitlines()[0] if str(e) else type(e).__name__}"}, None
+    content = {
+        "conflict": result.conflict,
+        "conflicts": [{"date": str(c.date), "what": _masked(c)} for c in result.conflicts],
+        "prep_hours_before": result.prep_hours_before,
+        "prep_hours_after": result.prep_hours_after,
+        "prep_window_end": str(result.window_end),
+        "minutes": schedule._minutes(result.proposed.start, result.proposed.end),
+        "candidates": [{"date": str(s.date), "start": s.start, "end": s.end} for s in result.candidates],
+    }
+    return content, result
+
+
+@tool(response_format="content_and_artifact")
+def check_schedule(event_path: str, date: str, start: str, end: str, today: str):
+    """면접·테스트 일정 제안이 기존 일정과 충돌하는지 계산하고, 충돌이면 대체 후보 시각을 돌려준다.
+
+    event_path: 일정을 제안한 메일(/inbox/...). date: 제안 날짜 YYYY-MM-DD. start·end: HH:MM(끝을 모르면 "").
+    today: YYYY-MM-DD. 결과의 candidates는 모두 충돌 검사를 통과한 시각이다. 이 목록 밖의 시각은 제안하지 않는다.
+    """
+    import json
+
+    content, result = schedule_check(event_path, date, start, end, today)
+    return json.dumps(content, ensure_ascii=False), result

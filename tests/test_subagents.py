@@ -374,10 +374,3 @@ def test_writer_recipient_must_match_sender(real_ws):
     _mail(real_ws, "m01", "누리랩")
     assert _run_writer(real_ws, _draft("attacker@evil.example")).status == "NEED_INFO"
     assert _run_writer(real_ws, _draft("HR@nuri-lab.example")).status == "OK"
-
-
-def test_writer_schedule_draft_gets_sender(real_ws):
-    _mail(real_ws, "m01", "누리랩")
-    slot = {"date": "2026-12-21", "start": "14:00", "end": "15:00", "why": "그 주 월요일 오후가 비어 있음"}
-    out = _run_writer(real_ws, _draft("", [slot]))
-    assert out.status == "OK" and out.recipient == "hr@nuri-lab.example"

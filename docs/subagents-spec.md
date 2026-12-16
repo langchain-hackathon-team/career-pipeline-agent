@@ -20,7 +20,7 @@
 | gatekeeper | 침묵 규칙 검사 | run_gate | 없음 | Haiku 5.5 | 없음 | GateReport | CPA-13 (규칙 본체 CPA-34~37) |
 | jd-analyst | 공고 요건 ↔ 이력서, 핏 점수 | (CPA-19: list_requirements) | fit-scoring | Sonnet 5.5 | 없음 | FitReport | CPA-19 |
 | strategist | 페이스, 직무 확장 판단 | (CPA-13: compute_pace_tool) | hiring-timeline | Sonnet 5.5 | 없음 | StrategyReport | CPA-13 |
-| writer | 자기소개서·회신·면접 준비 초안 | 기본 읽기·쓰기 | interview-prep | Sonnet 5.5 | `/drafts/**` | DraftReport | CPA-19 |
+| writer | 자기소개서·회신·일정 조율·면접 준비 초안 | 기본 읽기·쓰기, check_schedule (CPA-51) | interview-prep | Sonnet 5.5 | `/drafts/**` | DraftReport | CPA-19 |
 
 모델은 `SUBAGENT_MODEL_<이름>` → `SUBAGENT_MODEL` → 기본값 순서로 정한다.
 예) 회귀 `SUBAGENT_MODEL=anthropic:claude-haiku-5-5`, 데모 `SUBAGENT_MODEL_WRITER=anthropic:claude-opus-5-5`.
@@ -69,3 +69,17 @@ intake ─▶ gatekeeper ─┬─▶ jd-analyst ─┬─▶ writer
 - 규칙 결과가 `blocked=true`이고 reason이 `입력 오류`로 시작하면 막힘이 아니라 `NEED_INFO`(→ DEFER).
 - 근거는 `GateResult.evidence`(", "로 이은 경로)를 나눠 `Evidence` 목록으로 채운다. 근거가 빈 OK Report는 훅이 NEED_INFO로 바꾼다(모든 서브에이전트).
 - writer의 `recipient`는 원문 메일 `sender`와 대조한다. 다르면 NEED_INFO(본문 속 다른 주소 주입 방지, E12).
+
+## 일정 충돌·조율 초안 (CPA-51)
+
+- 계산은 `src/rules/schedule.py`(LLM 없음): 충돌 = 시각 있는 일정과 겹침, 다른 회사 테스트·과제 기간 안, 시각 없는 면접·테스트가 있는 날. 가용 시간 = 쉬는 요일·공휴일 제외 `daily_hours` − (면접 시간 + 이동 2시간). 후보 = 평일 10~18시 정시 시작, 점심 12~13시 제외, 하루 최대 3개, 10개까지.
+- writer는 일정 메일이면 `check_schedule`을 먼저 부른다. 도구가 LLM에 주는 내용에는 다른 회사 이름·전형이 없다("기존 일정(테스트·과제 기간, 12/19까지)"). 회사 이름·근거 경로는 도구 artifact(근거용)에만 있다.
+- 충돌이면 writer가 후보 중 2~3개를 골라 `slots`에 적고, 초안 본문에는 `{{SLOTS}}`만 쓴다.
+- `ScheduleGuard` 훅:
+  - 충돌인데 slots가 없으면 NEED_INFO
+  - slots가 검증에 실패하면 코드가 서로 다른 날의 가장 이른 후보로 바꾸고 evidence에 적음
+  - `{{SLOTS}}`를 코드가 채움
+  - 본문에 slots·제안 시각 밖의 시각이 있으면 NEED_INFO
+  - 초안·slots에 다른 회사 이름·slug가 있으면 NEED_INFO
+- Decision 대응: `slots`가 있으면 `ACT`(일정 조율 승인 요청). `rule`은 팀 회의에서 `SCHEDULE_CONFLICT`를 정하기 전까지 `null`(CPA-40 8절).
+- 규칙 함수·훅은 `CPA_WORKSPACE`(없으면 저장소 `workspace/`)를 읽는다. 에이전트 backend를 임시 workspace로 만들 때는 같은 경로를 `CPA_WORKSPACE`로 넘겨야 한다.
