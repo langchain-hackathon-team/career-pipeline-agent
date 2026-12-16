@@ -4,6 +4,8 @@ API 키 없이 돌도록 정해진 응답을 내는 가짜 모델을 쓴다.
 """
 from __future__ import annotations
 
+import pytest
+
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
@@ -100,3 +102,64 @@ def test_default_subagents_come_from_cpa47(tmp_path):
 
     assert agent is not None
     assert [s["name"] for s in SUBAGENTS] == ["intake", "gatekeeper", "jd-analyst", "strategist", "writer"]
+
+
+# ---------- CPA-30 안전장치 ----------
+
+def test_general_purpose_subagent_is_blocked(monkeypatch, tmp_path):
+    import agent.build as b
+
+    seen = {}
+    monkeypatch.setattr(b, "create_deep_agent", lambda **kw: seen.update(kw) or "agent")
+    build_agent(model=ScriptedModel(messages=iter([])), workspace=_workspace(tmp_path))
+
+    gp = [s for s in seen["subagents"] if s["name"] == "general-purpose"]
+    assert len(gp) == 1 and gp[0]["tools"] == []
+    assert "/my/rejections.md" in seen["memory"]
+    assert {t.name for t in seen["tools"]} == {"send_reply", "add_calendar_event", "submit_application"}
+    assert set(seen["interrupt_on"]) == {"send_reply", "add_calendar_event", "submit_application"}
+
+
+@pytest.mark.parametrize("path, allowed", [("/drafts/e07/reply.md", True), ("/outbox/actions.jsonl", False),
+                                           ("/my/rejections.md", False), ("/calendar/2026-W51.md", False)])
+def test_main_agent_writes_only_drafts(tmp_path, path, allowed):
+    model = ScriptedModel(messages=iter([
+        AIMessage(content="", tool_calls=[{"name": "write_file", "args": {"file_path": path, "content": "x"}, "id": "w1"}]),
+        AIMessage(content="끝"),
+    ]))
+    ws = _workspace(tmp_path)
+    agent = build_agent(model=model, tools=[], subagents=[], workspace=ws)
+    agent.invoke({"messages": [{"role": "user", "content": "써 봐"}]}, _config("w"))
+    assert (ws / path.lstrip("/")).exists() is allowed
+
+
+def test_approve_flow_executes_through_executor(tmp_path):
+    """승인 대기 → executor.apply(재검증·모의 실행) → 재개. 도구 본체는 실행하지 않는다."""
+    from agent import executor
+    from agent.tools import TOOLS
+
+    ws = _workspace(tmp_path)
+    (ws / "inbox").mkdir()
+    (ws / "inbox" / "e07.md").write_text(
+        "---\nkind: mail\nreceived: '2026-12-14'\nsender: hr@gasang.example\nsubject: 면접\n---\n본문\n", encoding="utf-8")
+    (ws / "drafts" / "e07").mkdir(parents=True)
+    (ws / "drafts" / "e07" / "reply.md").write_text("참석하겠습니다", encoding="utf-8")
+    args = {"to": "hr@gasang.example", "draft_path": "/drafts/e07/reply.md"}
+    model = ScriptedModel(messages=iter([
+        AIMessage(content="", tool_calls=[{"name": "send_reply", "args": args, "id": "s1"}]),
+        AIMessage(content="회신 완료"),
+    ]))
+    agent = build_agent(model=model, tools=TOOLS, subagents=[], workspace=ws)
+    cfg = _config("e07")
+
+    state = agent.invoke({"messages": [{"role": "user", "content": "e07"}]}, cfg)
+    reqs = state["__interrupt__"][0].value["action_requests"]
+    approvals = [{"index": i, "name": r["name"], "args": r["args"]} for i, r in enumerate(reqs)]
+    assert not (ws / "outbox").exists()  # 승인 전에는 아무것도 실행되지 않는다
+
+    snaps = executor.snapshot("e07", approvals, ws)
+    hitl, res = executor.apply("e07", approvals, [{"type": "approve"}], workspace=ws, snapshots=snaps)
+    agent.invoke(Command(resume={"decisions": hitl}), cfg)
+
+    assert res[0]["status"] == "executed"
+    assert (ws / "outbox" / "actions.jsonl").read_text(encoding="utf-8").count("send_reply") == 1

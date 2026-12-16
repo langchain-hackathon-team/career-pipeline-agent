@@ -4,7 +4,7 @@
 """
 from __future__ import annotations
 
-import yaml
+from common.frontmatter import dump_frontmatter
 
 from .schema import Resume
 
@@ -92,5 +92,4 @@ def render_essays_md(resume: Resume, source_name: str) -> str:
 
 
 def _frontmatter(meta: dict) -> str:
-    # 값에 ':' '#' 줄바꿈이 있어도 깨지지 않도록 YAML 직렬화기로 쓴다
-    return "---\n" + yaml.safe_dump(meta, allow_unicode=True, sort_keys=False) + "---"
+    return dump_frontmatter(meta)

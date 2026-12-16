@@ -2,7 +2,12 @@
 
 create_deep_agent에 파일시스템 백엔드, 메모리(AGENTS.md), 스킬, 체크포인터를 연결한다.
 도구와 서브에이전트는 직접 만들지 않고 agent.tools.TOOLS, agent.subagents.SUBAGENTS를
-가져다 넣는다 (CPA-7, Addie 담당). 승인 대상 도구는 interrupt_on으로 묶는다 (CPA-30).
+가져다 넣는다. 승인 대상 도구는 interrupt_on으로 묶는다 (CPA-30).
+
+안전장치 (CPA-30, plans/CPA-30.md):
+- 메인의 파일 쓰기는 /drafts/** 만 허용. outbox·calendar·rejections 같은 상태 파일은 executor만 쓴다
+- deepagents가 자동으로 붙이는 general-purpose 서브에이전트는 메인 도구를 물려받으므로, 도구 없는 같은 이름 spec으로 막는다
+- 거절 기록(/my/rejections.md)을 AGENTS.md와 함께 memory로 매번 읽는다
 
 확인한 버전: deepagents 0.7.53, langgraph 1.3.3
 참고: https://docs.langchain.com/oss/python/deepagents/customization
@@ -13,7 +18,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from deepagents import create_deep_agent
+from deepagents import FilesystemPermission, create_deep_agent
 from deepagents.backends import FilesystemBackend
 from langgraph.checkpoint.memory import MemorySaver
 
@@ -23,6 +28,27 @@ WORKSPACE = Path(__file__).resolve().parents[2] / "workspace"
 APPROVAL_TOOLS = ("send_reply", "add_calendar_event", "submit_application")
 
 DEFAULT_MODEL = "anthropic:claude-sonnet-5-5"
+
+MEMORY = ["/AGENTS.md", "/my/rejections.md"]
+
+# 규칙은 선언 순서대로 첫 번째로 맞는 것이 이긴다 (subagents/common.py의 DRAFTS_ONLY와 같은 방식)
+MAIN_PERMISSIONS = [
+    FilesystemPermission(operations=["write"], paths=["/drafts/**"], mode="allow"),
+    FilesystemPermission(operations=["write"], paths=["/**"], mode="deny"),
+]
+GENERAL_PURPOSE = "general-purpose"
+
+
+def _disabled_general_purpose() -> dict:
+    from .prompts import DISABLED_GENERAL_PURPOSE
+
+    return {
+        "name": GENERAL_PURPOSE,
+        "description": DISABLED_GENERAL_PURPOSE,
+        "system_prompt": DISABLED_GENERAL_PURPOSE,
+        "tools": [],
+        "permissions": [FilesystemPermission(operations=["write"], paths=["/**"], mode="deny")],
+    }
 
 
 def _tool_name(tool: Any) -> str:
@@ -56,6 +82,8 @@ def build_agent(
         from agent.subagents import SUBAGENTS
 
         subagents = list(SUBAGENTS)
+    if not any(s.get("name") == GENERAL_PURPOSE for s in subagents):
+        subagents = [*subagents, _disabled_general_purpose()]
 
     model = model or os.environ.get("AGENT_MODEL") or DEFAULT_MODEL
     if isinstance(response_format, type):
@@ -71,7 +99,8 @@ def build_agent(
         tools=tools,
         subagents=subagents,
         backend=FilesystemBackend(root_dir=Path(workspace), virtual_mode=True),
-        memory=["/AGENTS.md"],
+        memory=MEMORY,
+        permissions=MAIN_PERMISSIONS,
         skills=["/skills/"],
         interrupt_on=interrupt_on or None,
         response_format=response_format,

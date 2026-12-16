@@ -1,0 +1,266 @@
+"""외부 행동 실행기 (CPA-30, plans/CPA-30.md Option B).
+
+에이전트는 send_reply·add_calendar_event·submit_application을 "제안"만 한다(interrupt_on으로 멈춤).
+실제 실행은 이 모듈 한 곳에서, 사람이 결정한 뒤 에이전트를 재개하기 **직전에** 한다.
+
+    pend["snapshots"] = snapshot(event_id, approvals, workspace)          # 승인 대기로 멈출 때
+    hitl, results = apply(event_id, approvals, hitl, workspace=..., snapshots=pend["snapshots"])  # 재개 직전
+    agent.invoke(Command(resume={"decisions": hitl}), cfg)
+
+- approve·edit: 실행 직전 재검증(CPA-40 5·15번) → 통과하면 모의 실행, 실패하면 결정을 reject로 바꿔 재개한다.
+  그래서 에이전트의 최종 Decision이 실제 결과와 어긋나지 않는다.
+- reject(사람): 실행하지 않고 my/rejections.md에 한 줄 남긴다. 재검증 실패는 거절 기록에 넣지 않는다.
+- 모의 실행: 메일·지원은 outbox/actions.jsonl, 캘린더는 calendar/<YYYY>-W<ww>.md, 지원은 applications/<job-id>.md도 만든다.
+
+규칙 판단(LLM 없음)과 파일 쓰기만 한다. 에이전트는 이 모듈을 부르지 않는다.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import date, datetime, timedelta
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from common.frontmatter import dump_frontmatter
+from wsformat.load import FormatError, read_frontmatter
+from wsformat.schema import Application, CalendarItem, CalendarWeek, InboxEvent
+
+ACTIONS = ("send_reply", "add_calendar_event", "submit_application")
+REJECTIONS = "my/rejections.md"
+OUTBOX = "outbox/actions.jsonl"
+
+
+class Refused(ValueError):
+    """재검증 실패. 메시지는 사용자·에이전트가 읽는 문장."""
+
+
+# ---------- 경로 ----------
+
+def _rel(path: str) -> str:
+    """에이전트 경로("/drafts/e07/reply.md")를 workspace 상대 경로로. '..'·절대 경로 탈출은 거부."""
+    p = PurePosixPath("/" + str(path or "").lstrip("/"))
+    if ".." in p.parts:
+        raise Refused(f"허용되지 않는 경로: {path}")
+    return str(p)[1:]
+
+
+def _drafts_dir(event_id: str) -> str:
+    return f"drafts/{event_id}"
+
+
+def _in_drafts(event_id: str, rel: str) -> bool:
+    return rel == _drafts_dir(event_id) or rel.startswith(_drafts_dir(event_id) + "/")
+
+
+def _sha256(ws: Path, rel: str) -> str:
+    p = ws / rel
+    h = hashlib.sha256()
+    files = sorted(f for f in p.rglob("*") if f.is_file()) if p.is_dir() else [p]
+    for f in files:
+        h.update(str(f.relative_to(ws)).encode())
+        h.update(f.read_bytes())
+    return h.hexdigest()
+
+
+def _draft_target(name: str, args: dict) -> str | None:
+    if name == "send_reply":
+        return args.get("draft_path")
+    if name == "submit_application":
+        return args.get("draft_dir")
+    return None
+
+
+# ---------- 공개 함수 ----------
+
+def snapshot(event_id: str, approvals: list[dict], workspace: Path) -> dict[str, str]:
+    """승인 카드를 띄우는 시점의 초안 해시. {index: sha256}. 실행 직전 비교에 쓴다."""
+    ws = Path(workspace)
+    out: dict[str, str] = {}
+    for r in approvals:
+        target = _draft_target(r.get("name"), r.get("args") or {})
+        if not target:
+            continue
+        try:
+            rel = _rel(target)
+        except Refused:
+            continue
+        if (ws / rel).exists():
+            out[str(r["index"])] = _sha256(ws, rel)
+    return out
+
+
+def apply(event_id: str, approvals: list[dict], decisions: list[dict], *, workspace: Path,
+          snapshots: dict[str, str] | None = None, today: date | None = None) -> tuple[list[dict], list[dict]]:
+    """사람의 결정(deepagents HITL 형식)을 받아 실행하고, 에이전트에 넘길 결정을 돌려준다.
+
+    approvals[i] = {"index", "name", "args"} (session._approvals), decisions[i] = {"type": approve|edit|reject, ...}
+    반환: (재개에 쓸 decisions, 결과 목록 [{index, name, status: executed|refused|rejected, detail}])
+    """
+    if len(approvals) != len(decisions):
+        raise ValueError("approvals와 decisions 개수가 다릅니다")
+    ws = Path(workspace)
+    today = today or date.today()
+    snapshots = snapshots or {}
+    out_decisions: list[dict] = []
+    results: list[dict] = []
+    for req, d in zip(approvals, decisions):
+        name, kind = req.get("name"), d.get("type")
+        if kind == "reject":
+            record_rejection(ws, event_id, name, req.get("args") or {}, d.get("message") or "", today)
+            out_decisions.append(d)
+            results.append({"index": req["index"], "name": name, "status": "rejected", "detail": d.get("message") or ""})
+            continue
+        if kind not in ("approve", "edit"):
+            raise ValueError(f"알 수 없는 결정: {kind!r}")
+        args = (d.get("edited_action") or {}).get("args") if kind == "edit" else req.get("args")
+        args = dict(args or {})
+        expected = None if kind == "edit" and args != (req.get("args") or {}) else snapshots.get(str(req["index"]))
+        try:
+            detail = _execute(ws, event_id, name, args, expected, today)
+        except (Refused, FormatError) as e:
+            msg = f"실행 전 재검증 실패: {e}"
+            out_decisions.append({"type": "reject", "message": msg})
+            results.append({"index": req["index"], "name": name, "status": "refused", "detail": msg})
+            continue
+        out_decisions.append(d)
+        results.append({"index": req["index"], "name": name, "status": "executed", "detail": detail})
+    return out_decisions, results
+
+
+def record_rejection(workspace: Path, event_id: str, name: str, args: dict, reason: str, today: date) -> None:
+    """my/rejections.md 표에 한 줄 추가 (docs/workspace-spec.md: 날짜 | 이벤트 | 거절한 행동 | 사유)."""
+    p = Path(workspace) / REJECTIONS
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if not p.exists():
+        p.write_text("# 거절 기록\n\n| 날짜 | 이벤트 | 거절한 행동 | 사유 |\n| --- | --- | --- | --- |\n", encoding="utf-8")
+    cell = lambda s: str(s).replace("|", "/").replace("\n", " ").strip()  # noqa: E731
+    action = f"{name} {json.dumps(args, ensure_ascii=False, sort_keys=True)}"
+    text = p.read_text(encoding="utf-8")
+    if not text.endswith("\n"):
+        text += "\n"
+    text += f"| {today.isoformat()} | {cell(event_id)} | {cell(action)} | {cell(reason) or '사유 없음'} |\n"
+    p.write_text(text, encoding="utf-8")
+
+
+def was_rejected(workspace: Path, event_id: str, name: str) -> bool:
+    """같은 이벤트의 같은 행동을 사람이 이미 거절했는지."""
+    p = Path(workspace) / REJECTIONS
+    if not p.exists():
+        return False
+    for line in p.read_text(encoding="utf-8").splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) >= 3 and cells[1] == event_id and cells[2].split(" ", 1)[0] == name:
+            return True
+    return False
+
+
+# ---------- 실행 ----------
+
+def _event(ws: Path, event_id: str) -> InboxEvent:
+    p = ws / "inbox" / f"{event_id}.md"
+    if not p.is_file():
+        raise Refused(f"이벤트 원문이 없습니다: inbox/{event_id}.md")
+    meta, _ = read_frontmatter(p)
+    return InboxEvent(**meta)
+
+
+def _outbox(ws: Path, row: dict) -> None:
+    p = ws / OUTBOX
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"ts": datetime.now().isoformat(timespec="seconds"), **row}, ensure_ascii=False) + "\n")
+
+
+def _check_draft(ws: Path, event_id: str, target: Any, expected: str | None, *, is_dir: bool) -> tuple[str, str]:
+    if not target:
+        raise Refused("초안 경로가 없습니다")
+    rel = _rel(target)
+    if not _in_drafts(event_id, rel):
+        raise Refused(f"이 이벤트의 초안 폴더(/{_drafts_dir(event_id)}/) 밖 경로입니다: {target}")
+    p = ws / rel
+    if is_dir and not (p.is_dir() and any(f.is_file() for f in p.rglob("*"))):
+        raise Refused(f"초안 폴더가 비어 있거나 없습니다: {target}")
+    if not is_dir and not p.is_file():
+        raise Refused(f"초안 파일이 없습니다: {target}")
+    digest = _sha256(ws, rel)
+    if expected is not None and digest != expected:
+        raise Refused("승인 요청 뒤 초안이 바뀌었습니다. 다시 승인을 받아야 합니다")
+    return rel, digest
+
+
+def _execute(ws: Path, event_id: str, name: str, args: dict, expected: str | None, today: date) -> str:
+    if name not in ACTIONS:
+        raise Refused(f"실행할 수 없는 도구: {name}")
+    if was_rejected(ws, event_id, name):
+        raise Refused("같은 이벤트에서 이미 거절된 행동입니다")
+    if name == "send_reply":
+        return _send_reply(ws, event_id, args, expected)
+    if name == "add_calendar_event":
+        return _add_calendar_event(ws, event_id, args)
+    return _submit_application(ws, event_id, args, expected, today)
+
+
+def _send_reply(ws: Path, event_id: str, args: dict, expected: str | None) -> str:
+    ev = _event(ws, event_id)
+    if ev.kind != "mail" or not ev.sender:
+        raise Refused("회신할 메일 이벤트가 아닙니다")
+    to = str(args.get("to") or "").strip().lower()
+    if to != ev.sender.strip().lower():
+        raise Refused(f"받는 사람은 원래 발신자({ev.sender})만 허용합니다: {args.get('to')}")
+    rel, digest = _check_draft(ws, event_id, args.get("draft_path"), expected, is_dir=False)
+    _outbox(ws, {"event_id": event_id, "action": "send_reply", "to": ev.sender, "draft_path": rel, "sha256": digest,
+                 "body": (ws / rel).read_text(encoding="utf-8")})
+    return f"모의 발송: {ev.sender} ← /{rel}"
+
+
+def _week_file(ws: Path, d: date) -> tuple[Path, date]:
+    start = d - timedelta(days=d.weekday())
+    y, w, _ = d.isocalendar()
+    return ws / "calendar" / f"{y}-W{w:02d}.md", start
+
+
+def _add_calendar_event(ws: Path, event_id: str, args: dict) -> str:
+    try:
+        item = CalendarItem(**{k: args.get(k) for k in ("date", "kind", "company", "title") if args.get(k) is not None})
+    except ValueError as e:
+        raise Refused(f"일정 형식 오류: {e}") from e
+    path, start = _week_file(ws, item.date)
+    if path.exists():
+        meta, body = read_frontmatter(path)
+        week = CalendarWeek(**meta)
+    else:
+        week, body = CalendarWeek(week_start=start), f"# {start.isoformat()} 주\n"
+    for it in week.items:
+        if it.date == item.date and it.company == item.company and it.kind == item.kind:
+            raise Refused(f"같은 날 같은 회사 일정이 이미 있습니다: {it.date} {it.title}")
+    week.items.append(item)
+    meta = {"week_start": week.week_start.isoformat(),
+            "items": [{**i.model_dump(mode="json")} for i in week.items]}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(dump_frontmatter(meta) + "\n\n" + body.lstrip("\n"), encoding="utf-8")
+    _outbox(ws, {"event_id": event_id, "action": "add_calendar_event", **item.model_dump(mode="json")})
+    return f"일정 추가: {item.date} {item.title} → /{path.relative_to(ws)}"
+
+
+def _submit_application(ws: Path, event_id: str, args: dict, expected: str | None, today: date) -> str:
+    job_rel = _rel(args.get("job_path") or "")
+    parts = PurePosixPath(job_rel).parts
+    if len(parts) != 4 or parts[0] != "companies" or parts[2] != "jobs" or not parts[3].endswith(".md"):
+        raise Refused(f"공고 경로는 /companies/<slug>/jobs/<job-id>.md 형식이어야 합니다: {args.get('job_path')}")
+    if not (ws / job_rel).is_file():
+        raise Refused(f"공고 파일이 없습니다: /{job_rel}")
+    slug, job_id = parts[1], parts[3][:-3]
+    app_path = ws / "companies" / slug / "applications" / f"{job_id}.md"
+    if app_path.exists():
+        meta, _ = read_frontmatter(app_path)
+        if Application(**meta).result == "in_progress":
+            raise Refused(f"이미 지원해 진행 중인 공고입니다: /{app_path.relative_to(ws)}")
+    rel, digest = _check_draft(ws, event_id, args.get("draft_dir"), expected, is_dir=True)
+    app = Application(stage="document", result="in_progress", applied=today, updated=today)
+    app_path.parent.mkdir(parents=True, exist_ok=True)
+    app_path.write_text(
+        dump_frontmatter(app.model_dump(mode="json")) + "\n\n# 진행 기록\n\n| 날짜 | 단계 | 내용 |\n| --- | --- | --- |\n"
+        f"| {today.isoformat()} | document | 지원서 제출 (승인, 초안 /{rel}) |\n", encoding="utf-8")
+    _outbox(ws, {"event_id": event_id, "action": "submit_application", "job_path": job_rel, "draft_dir": rel, "sha256": digest})
+    return f"모의 지원: /{job_rel} (초안 /{rel})"
