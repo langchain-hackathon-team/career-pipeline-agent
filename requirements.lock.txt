@@ -91,3 +91,15 @@ wcmatch==13.0.1
 websockets==17.4
 xxhash==4.1.0
 zstandard==0.26.0
+# 구글 캘린더 연동 선택 의존성 (CPA-56, 2026-12-16 pip install ".[calendar]" 후 추가분만)
+google-api-core==2.46.2
+google-api-python-client==2.204.1
+google-auth-httplib2==0.4.4
+google-auth-oauthlib==1.6.0
+googleapis-common-protos==1.76.0
+httplib2==0.32.1
+oauthlib==4.0.1
+proto-plus==1.29.0
+pyparsing==3.3.4
+requests-oauthlib==2.0.0
+uritemplate==4.2.0

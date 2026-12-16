@@ -100,3 +100,9 @@ def ws(tmp_path, monkeypatch):
     add_job(root, "daehan-group", "backend", role="백엔드", deadline="2027-01-18", name="대한그룹", type="large")
     monkeypatch.setenv("CPA_WORKSPACE", str(root))
     return root
+
+
+@pytest.fixture(autouse=True)
+def _no_real_calendar(monkeypatch):
+    """테스트는 실제 구글 캘린더를 절대 부르지 않는다 (CPA-56). 셸에 CALENDAR_SYNC=google이 있어도 끈다."""
+    monkeypatch.delenv("CALENDAR_SYNC", raising=False)

@@ -107,8 +107,15 @@ def test_add_calendar_event_writes_week_and_refuses_duplicate(ws):
     assert res[0]["status"] == "executed"
     meta, _ = read_frontmatter(ws / "calendar" / "2026-W51.md")
     assert meta["week_start"] == "2026-12-14" and meta["items"][0]["title"] == "코어웍스 1차 면접"
+    # 같은 승인을 다시 실행 → 한 번만 반영
     _, res2 = executor.apply("e07", [req], [{"type": "approve"}], workspace=ws, today=TODAY)
-    assert res2[0]["status"] == "refused" and "이미 있습니다" in res2[0]["detail"]
+    assert res2[0]["status"] == "executed" and "이미 실행한 승인" in res2[0]["detail"]
+    meta, _ = read_frontmatter(ws / "calendar" / "2026-W51.md")
+    assert len(meta["items"]) == 1
+    # 다른 이벤트가 같은 날 같은 회사 같은 종류 일정을 넣으려 하면 거부
+    (ws / "inbox" / "e09.md").write_text((ws / "inbox" / "e07.md").read_text(encoding="utf-8"), encoding="utf-8")
+    _, res3 = executor.apply("e09", [req], [{"type": "approve"}], workspace=ws, today=TODAY)
+    assert res3[0]["status"] == "refused" and "이미 있습니다" in res3[0]["detail"]
 
 
 def test_add_calendar_event_bad_date_is_refused(ws):
@@ -124,7 +131,14 @@ def test_submit_application_creates_application_once(ws):
     meta, _ = read_frontmatter(ws / "companies" / "bada-soft" / "applications" / "backend.md")
     assert meta["result"] == "in_progress" and meta["stage"] == "document"
     _, res2 = executor.apply("e01", [req], [{"type": "approve"}], workspace=ws, today=TODAY)
-    assert res2[0]["status"] == "refused" and "진행 중" in res2[0]["detail"]
+    assert res2[0]["status"] == "executed" and "이미 실행한 승인" in res2[0]["detail"]
+    assert len(_outbox(ws)) == 1
+    # 다른 이벤트에서 같은 공고에 또 지원하려 하면 거부
+    (ws / "drafts" / "e02").mkdir()
+    (ws / "drafts" / "e02" / "cover.md").write_text("다른 초안", encoding="utf-8")
+    req2 = _req("submit_application", {"job_path": "/companies/bada-soft/jobs/backend.md", "draft_dir": "/drafts/e02/"})
+    _, res3 = executor.apply("e02", [req2], [{"type": "approve"}], workspace=ws, today=TODAY)
+    assert res3[0]["status"] == "refused" and "진행 중" in res3[0]["detail"]
 
 
 def test_unknown_action_is_refused(ws):

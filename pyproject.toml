@@ -23,6 +23,8 @@ dependencies = [
 
 [project.optional-dependencies]
 app = ["streamlit>=1.68"]
+# 구글 캘린더 연동 (CPA-56). CALENDAR_SYNC=google일 때만 import한다
+calendar = ["google-api-python-client>=2.204", "google-auth-oauthlib>=1.6"]
 # reportlab: data/generators의 PDF 이력서 생성용
 dev = ["pytest>=9", "reportlab>=5"]
 

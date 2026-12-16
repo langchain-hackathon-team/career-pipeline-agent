@@ -62,6 +62,7 @@ pytest                                 # 모델 호출 없는 테스트
 | 이력서 | pypdf, python-docx, olefile | PDF·Word·한글 텍스트 추출 |
 | app | streamlit | 타임라인·승인 화면 |
 | dev | pytest, reportlab | 테스트, `data/generators` PDF 생성 |
+| calendar (선택) | google-api-python-client, google-auth-oauthlib | 승인된 일정을 구글 캘린더에도 만들기 (CPA-56) |
 
 ### workspace 형식 (CPA-2)
 
@@ -80,6 +81,18 @@ python -m ingest ~/Documents/내이력서.hwp            # → workspace/my/resu
 python -m ingest 이력서.pdf -o /tmp/resume.md          # 출력 경로 지정
 python -m ingest 이력서.docx --text-only               # 모델 없이 추출 텍스트만 확인
 ```
+
+### 구글 캘린더 연동 (CPA-56, 선택)
+
+기본은 꺼져 있고, 승인된 일정은 `workspace/calendar/*.md`에만 기록됩니다. 켜면 승인된 `add_calendar_event`가 **데모 캘린더**에도 만들어집니다. 외부 반영은 승인 뒤 `src/agent/executor.py`에서만 하고, 테스트는 항상 꺼진 상태로 돕니다.
+
+1. Google Cloud 콘솔에서 Google Calendar API를 켜고, OAuth 동의 화면(대상: 외부, 게시 상태: 테스트, 범위: `.../auth/calendar.events`)과 **데스크톱 앱** OAuth 클라이언트를 만든다. 쓸 구글 계정을 **테스트 사용자**에 추가한다.
+2. 클라이언트 JSON을 레포 밖에 둔다: `~/.config/cpa/google-oauth-client.json` (`chmod 600`). 레포·채팅에 올리지 않는다.
+3. 구글 캘린더에 데모용 캘린더를 만들고 `설정 → 캘린더 통합 → 캘린더 ID`를 복사한다.
+4. `pip install -c requirements.lock.txt -e ".[calendar]"` 후 `.env`에 `CALENDAR_SYNC=google`, `GOOGLE_CALENDAR_ID=...`를 넣는다.
+5. 처음 실행할 때 브라우저 로그인 창이 뜨면 동의한다. 토큰은 `~/.config/cpa/google-token.json`에 저장된다(공유 금지). 테스트 모드 토큰은 기간이 지나면 만료되므로 데모 전날 한 번 다시 로그인해 둔다.
+
+구글이 일시 오류(네트워크, 5xx, 토큰 만료)를 내면 실행을 거부하지 않고 승인 대기를 유지하므로, 문제를 고친 뒤 같은 승인을 다시 보내면 됩니다(한 번만 반영). 연동을 끄면(`CALENDAR_SYNC=`) md만으로 계속할 수 있습니다. 사용자가 구글 캘린더에 직접 넣은 일정은 아직 여력·충돌 판단에 들어가지 않습니다.
 
 실행 방법(이벤트 재생, 화면)은 구현이 끝나면 이 자리에 적습니다.
 

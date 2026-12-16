@@ -59,7 +59,7 @@
 |---|---|
 | 하려는 일 | interrupt 값 `action_requests[i].name`, `args` |
 | 요약·근거 | 판단 결과 `Decision.summary`, `Decision.evidence[]` (path, excerpt) |
-| 바뀌는 점 | 도구 인자에서 계산 (캘린더 추가, 지원 상태 변경) |
+| 바뀌는 점 | 도구 인자에서 계산 (캘린더 추가, 지원 상태 변경). 구글 캘린더 연동이 켜져 있으면(`CALENDAR_SYNC=google`, CPA-56) "구글 캘린더(데모 캘린더)에도 추가" 한 줄, 실행 뒤 링크는 `outbox/actions.jsonl`의 `google_link` |
 | 초안 | `Decision.draft_paths`의 파일 |
 | 버튼 | `review_configs[i].allowed_decisions` (approve / edit / reject) |
 
