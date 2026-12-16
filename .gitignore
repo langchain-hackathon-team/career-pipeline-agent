@@ -10,3 +10,7 @@ workspace/drafts/*
 !workspace/drafts/.gitkeep
 workspace/outbox/*
 !workspace/outbox/.gitkeep
+
+# 이벤트 재생 (CPA-8): 처리한 이벤트 사본, 시나리오 실행 결과
+workspace/logs/processed/
+runs/
