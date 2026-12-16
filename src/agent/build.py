@@ -44,7 +44,9 @@ def build_agent(
     - tools / subagents: 생략하면 agent.tools.TOOLS, agent.subagents.SUBAGENTS (CPA-47의 서브에이전트 5개)
     - workspace: 에이전트가 읽고 쓰는 폴더. 경로는 이 폴더 기준 "/companies/<slug>/jobs/..." 형태로 보인다 (workspace/README.md)
     - checkpointer: 승인 재개에 필요. 생략하면 메모리 체크포인터
-    - response_format: 판단 결과 형식(CPA-1)이 확정되면 rules.schemas.Decision을 넘긴다
+    - response_format: 최종 판단 형식. 보통 rules.schemas.Decision. pydantic 클래스를 넘기면 Claude 모델일 때
+      ProviderStrategy(네이티브 구조화 출력)로 감싼다. Opus·Sonnet 5.5는 ToolStrategy의 강제 tool_choice를
+      400으로 거부하기 때문이다(CPA-45에서 확인, subagents.common.structured와 같은 규칙). 이미 strategy면 그대로 쓴다
     """
     if tools is None:
         from agent.tools import TOOLS
@@ -55,11 +57,17 @@ def build_agent(
 
         subagents = list(SUBAGENTS)
 
+    model = model or os.environ.get("AGENT_MODEL") or DEFAULT_MODEL
+    if isinstance(response_format, type):
+        from agent.subagents.common import structured
+
+        response_format = structured(model, response_format)
+
     tool_names = {_tool_name(t) for t in tools}
     interrupt_on = {name: True for name in APPROVAL_TOOLS if name in tool_names}
 
     return create_deep_agent(
-        model=model or os.environ.get("AGENT_MODEL") or DEFAULT_MODEL,
+        model=model,
         tools=tools,
         subagents=subagents,
         backend=FilesystemBackend(root_dir=Path(workspace), virtual_mode=True),
