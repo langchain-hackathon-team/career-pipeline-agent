@@ -11,6 +11,7 @@
   그래서 에이전트의 최종 Decision이 실제 결과와 어긋나지 않는다.
 - reject(사람): 실행하지 않고 my/rejections.md에 한 줄 남긴다. 재검증 실패는 거절 기록에 넣지 않는다.
 - 모의 실행: 메일·지원은 outbox/actions.jsonl, 캘린더는 calendar/<YYYY>-W<ww>.md, 지원은 applications/<job-id>.md도 만든다.
+  목표 변경(propose_goal_change)은 my/goal.md의 adjacent_roles에 추가한다(기존 값은 유지).
 
 규칙 판단(LLM 없음)과 파일 쓰기만 한다. 에이전트는 이 모듈을 부르지 않는다.
 """
@@ -24,9 +25,9 @@ from typing import Any
 
 from common.frontmatter import dump_frontmatter
 from wsformat.load import FormatError, read_frontmatter
-from wsformat.schema import Application, CalendarItem, CalendarWeek, InboxEvent
+from wsformat.schema import Application, CalendarItem, CalendarWeek, Goal, InboxEvent
 
-ACTIONS = ("send_reply", "add_calendar_event", "submit_application")
+ACTIONS = ("send_reply", "add_calendar_event", "submit_application", "propose_goal_change")
 REJECTIONS = "my/rejections.md"
 OUTBOX = "outbox/actions.jsonl"
 
@@ -198,6 +199,8 @@ def _execute(ws: Path, event_id: str, name: str, args: dict, expected: str | Non
         return _send_reply(ws, event_id, args, expected)
     if name == "add_calendar_event":
         return _add_calendar_event(ws, event_id, args)
+    if name == "propose_goal_change":
+        return _propose_goal_change(ws, event_id, args)
     return _submit_application(ws, event_id, args, expected, today)
 
 
@@ -222,7 +225,8 @@ def _week_file(ws: Path, d: date) -> tuple[Path, date]:
 
 def _add_calendar_event(ws: Path, event_id: str, args: dict) -> str:
     try:
-        item = CalendarItem(**{k: args.get(k) for k in ("date", "kind", "company", "title") if args.get(k) is not None})
+        item = CalendarItem(**{k: args.get(k) for k in ("date", "kind", "company", "title", "start", "end", "end_date")
+                               if args.get(k) not in (None, "")})
     except ValueError as e:
         raise Refused(f"일정 형식 오류: {e}") from e
     path, start = _week_file(ws, item.date)
@@ -236,11 +240,12 @@ def _add_calendar_event(ws: Path, event_id: str, args: dict) -> str:
             raise Refused(f"같은 날 같은 회사 일정이 이미 있습니다: {it.date} {it.title}")
     week.items.append(item)
     meta = {"week_start": week.week_start.isoformat(),
-            "items": [{**i.model_dump(mode="json")} for i in week.items]}
+            "items": [i.model_dump(mode="json", exclude_none=True) for i in week.items]}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(dump_frontmatter(meta) + "\n\n" + body.lstrip("\n"), encoding="utf-8")
-    _outbox(ws, {"event_id": event_id, "action": "add_calendar_event", **item.model_dump(mode="json")})
-    return f"일정 추가: {item.date} {item.title} → /{path.relative_to(ws)}"
+    _outbox(ws, {"event_id": event_id, "action": "add_calendar_event", **item.model_dump(mode="json", exclude_none=True)})
+    when = f"{item.date} {item.start}~{item.end}" if item.start else str(item.date)
+    return f"일정 추가: {when} {item.title} → /{path.relative_to(ws)}"
 
 
 def _submit_application(ws: Path, event_id: str, args: dict, expected: str | None, today: date) -> str:
@@ -264,3 +269,32 @@ def _submit_application(ws: Path, event_id: str, args: dict, expected: str | Non
         f"| {today.isoformat()} | document | 지원서 제출 (승인, 초안 /{rel}) |\n", encoding="utf-8")
     _outbox(ws, {"event_id": event_id, "action": "submit_application", "job_path": job_rel, "draft_dir": rel, "sha256": digest})
     return f"모의 지원: /{job_rel} (초안 /{rel})"
+
+
+GOAL_FIELDS = ("adjacent_roles",)
+
+
+def _propose_goal_change(ws: Path, event_id: str, args: dict) -> str:
+    field = str(args.get("field") or "").strip()
+    if field not in GOAL_FIELDS:
+        raise Refused(f"바꿀 수 있는 목표 항목은 {', '.join(GOAL_FIELDS)}뿐입니다: {field or '(없음)'}")
+    value = args.get("value")
+    if isinstance(value, str):
+        value = [value]
+    roles = [str(v).strip() for v in (value or []) if str(v).strip()]
+    if not 1 <= len(roles) <= 3:
+        raise Refused("추가할 유사 직무는 1~3개여야 합니다")
+    path = ws / "my" / "goal.md"
+    meta, body = read_frontmatter(path)
+    goal = Goal(**meta)
+    if goal.target_role in roles:
+        raise Refused(f"목표 직무와 같은 값은 추가할 수 없습니다: {goal.target_role}")
+    added = [r for r in roles if r not in goal.adjacent_roles]
+    if not added:
+        raise Refused("이미 목표에 있는 유사 직무입니다")
+    meta["adjacent_roles"] = [*goal.adjacent_roles, *added]
+    Goal(**meta)  # 형식 확인
+    path.write_text(dump_frontmatter(meta) + "\n\n" + body.lstrip("\n"), encoding="utf-8")
+    _outbox(ws, {"event_id": event_id, "action": "propose_goal_change", "field": field, "added": added,
+                 "reason": str(args.get("reason") or "")})
+    return f"목표에 유사 직무 추가: {', '.join(added)} → /my/goal.md"

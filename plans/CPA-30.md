@@ -83,3 +83,11 @@ Option B (재개 직전 Executor). 2026-12-16, 임도유 선택. 공통 항목 1
 - 테스트: main 143 → 163 passed. 새 테스트 `tests/test_executor.py` 14개(승인·수정·거절·거절 반복·받는 사람·경로 탈출·초안 변경·캘린더·지원·모르는 도구), `tests/test_build.py` +6개(general-purpose 차단, 쓰기 제한 4경로, 승인→executor→재개)
 - 남은 연결: PR #12 `session.py`에서 승인 대기로 멈출 때 `pend["snapshots"] = executor.snapshot(...)`, 재개 직전 `hitl, results = executor.apply(...)` 두 줄. PR #12 병합 뒤 후속으로 넣는다
 - E07·E08 시나리오 회귀는 CPA-8(이벤트 재생)에서 측정
+
+## 후속 (2026-12-16, 선택지 없는 범위 추가)
+호성님 답변(형식 확정)과 PR #19(캘린더 시각 필드)에 따라 범위를 더했다. 명세가 정해져 있어 옵션 비교 없이 진행.
+- `propose_goal_change(field, value, reason)`: E11 정답지가 승인 요청을 기대(CPA-40 8행, CPA-46 3-1). 승인되면 executor가 `my/goal.md`의 `adjacent_roles`에만 추가(기존 값 유지, 1~3개, 목표 직무와 같은 값·이미 있는 값 거부)
+- `add_calendar_event`에 `start`·`end`·`end_date` (PR #19의 `CalendarItem` 필드). E07의 "14:00~15:00"이 저장됨
+- `EVENT_MESSAGE_TODAY`: 메시지에 오늘 날짜. 기존 `EVENT_MESSAGE`는 그대로 둬서 PR #12 `session.py`가 깨지지 않음
+- 결과: main 219 → 228 passed (새 테스트 9개)
+- 남은 것: 메인 지시문 "최종 판단" 절(rule 필수·reason 120자·새 rule 코드, gatekeeper NEED_INFO → DEFER)은 호성님 `schemas.py` 변경 뒤 CPA-9에서

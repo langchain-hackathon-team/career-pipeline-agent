@@ -131,3 +131,65 @@ def test_unknown_action_is_refused(ws):
     req = _req("delete_everything", {})
     _, res = executor.apply("e07", [req], [{"type": "approve"}], workspace=ws, today=TODAY)
     assert res[0]["status"] == "refused"
+
+
+# ---------- CPA-30 후속: 일정 시각, 목표 변경 ----------
+
+def test_add_calendar_event_keeps_time(ws):
+    req = _req("add_calendar_event", {"date": "2026-12-18", "kind": "interview", "company": "core-works",
+                                      "title": "코어웍스 1차 면접", "start": "14:00", "end": "15:00"})
+    _, res = executor.apply("e07", [req], [{"type": "approve"}], workspace=ws, today=TODAY)
+    assert res[0]["status"] == "executed" and "14:00~15:00" in res[0]["detail"]
+    meta, _ = read_frontmatter(ws / "calendar" / "2026-W51.md")
+    item = meta["items"][0]
+    assert item["start"] == "14:00" and item["end"] == "15:00" and "end_date" not in item
+
+
+def test_add_calendar_event_bad_time_is_refused(ws):
+    req = _req("add_calendar_event", {"date": "2026-12-18", "kind": "interview", "company": "core-works",
+                                      "title": "면접", "start": "15:00", "end": "14:00"})
+    _, res = executor.apply("e07", [req], [{"type": "approve"}], workspace=ws, today=TODAY)
+    assert res[0]["status"] == "refused"
+
+
+@pytest.fixture
+def goal_ws(ws):
+    (ws / "my").mkdir(exist_ok=True)
+    (ws / "my" / "goal.md").write_text(
+        "---\ntarget_role: 백엔드 개발자 (신입)\njob_search_deadline: 2027-02-28\nweekly_capacity: 3\n"
+        "confidence_target: 0.8\nstarted_at: 2026-11-01\nadjacent_roles: [데이터 엔지니어]\n---\n\n# 구직 목표\n본문 유지\n",
+        encoding="utf-8")
+    return ws
+
+
+def test_propose_goal_change_adds_roles_and_keeps_existing(goal_ws):
+    req = _req("propose_goal_change", {"field": "adjacent_roles", "value": ["플랫폼 엔지니어", "데이터 엔지니어"],
+                                       "reason": "진행 중 전형이 없어요"})
+    _, res = executor.apply("e11", [req], [{"type": "approve"}], workspace=goal_ws, today=TODAY)
+    assert res[0]["status"] == "executed"
+    meta, body = read_frontmatter(goal_ws / "my" / "goal.md")
+    assert meta["adjacent_roles"] == ["데이터 엔지니어", "플랫폼 엔지니어"]
+    assert meta["target_role"] == "백엔드 개발자 (신입)" and "본문 유지" in body
+    assert _outbox(goal_ws)[0]["added"] == ["플랫폼 엔지니어"]
+
+
+@pytest.mark.parametrize("args", [
+    {"field": "target_role", "value": ["프론트엔드"]},                        # 다른 항목은 못 바꿈
+    {"field": "adjacent_roles", "value": []},                                 # 비어 있음
+    {"field": "adjacent_roles", "value": ["a", "b", "c", "d"]},               # 3개 초과
+    {"field": "adjacent_roles", "value": ["백엔드 개발자 (신입)"]},            # 목표 직무와 같음
+    {"field": "adjacent_roles", "value": ["데이터 엔지니어"]},                 # 이미 있음
+])
+def test_propose_goal_change_refused(goal_ws, args):
+    before = (goal_ws / "my" / "goal.md").read_text(encoding="utf-8")
+    _, res = executor.apply("e11", [_req("propose_goal_change", args)], [{"type": "approve"}], workspace=goal_ws, today=TODAY)
+    assert res[0]["status"] == "refused"
+    assert (goal_ws / "my" / "goal.md").read_text(encoding="utf-8") == before
+
+
+def test_event_message_today():
+    from agent.prompts import EVENT_MESSAGE, EVENT_MESSAGE_TODAY
+
+    assert EVENT_MESSAGE.format(path="/inbox/e07.md")  # 기존 호출(세션)은 그대로 동작
+    msg = EVENT_MESSAGE_TODAY.format(path="/inbox/e07.md", today="2026-12-14")
+    assert msg.endswith("오늘 날짜: 2026-12-14") and "/inbox/e07.md" in msg

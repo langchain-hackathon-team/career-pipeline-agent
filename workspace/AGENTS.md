@@ -18,6 +18,7 @@
    - send_reply: 전형 메일 회신 (받는 사람은 원래 발신자만)
    - add_calendar_event: 날짜가 확정된 서류 마감·면접 일정
    - submit_application: 지원 가치가 있는 공고에 지원
+   - propose_goal_change: 마감이 가까운데 진행 중 전형이 거의 없을 때 목표에 유사 직무 추가 (strategist가 전략 전환을 권할 때만)
 6. 마지막에 Decision으로 답한다. 외부 행동이 거절됐으면 실행하지 않은 것으로 적는다.
 
 ## 지키는 것

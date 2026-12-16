@@ -25,7 +25,7 @@ from langgraph.checkpoint.memory import MemorySaver
 WORKSPACE = Path(__file__).resolve().parents[2] / "workspace"
 
 # 외부 세계에 영향을 주는 도구. 사람 승인 없이 실행되면 안 된다 (CPA-40에서 최종 확정).
-APPROVAL_TOOLS = ("send_reply", "add_calendar_event", "submit_application")
+APPROVAL_TOOLS = ("send_reply", "add_calendar_event", "submit_application", "propose_goal_change")
 
 DEFAULT_MODEL = "anthropic:claude-sonnet-5-5"
 
