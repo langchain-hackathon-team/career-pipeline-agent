@@ -45,11 +45,16 @@ Option A. 데모(화면)와 회귀가 같은 경로여야 평가 숫자(CPA-15)�
 
 ## Verify
 - [x] 세 옵션이 다른 접근이다
-- [ ] 가짜 모델로: ACT→승인→executed, reject→거절 기록, DEFER→옮기지 않음, 같은 원문 두 번→두 번째 DUPLICATE(해시), 재검토 2번 상한
-- [ ] 실제 모델로 E01–E14 한 번 (비용 기록)
+- [x] 가짜 모델로: ACT→승인→executed, reject→거절 기록, DEFER→옮기지 않음, 같은 원문 두 번→두 번째 DUPLICATE(해시), 재검토 2번 상한
+- [x] 실제 모델로 E01–E14 한 번
 
 ## Result
-(구현 후)
+- `src/agent/replay.py`(handle_event·archive_event·revisit_due·pending_events·replay_inbox·CLI), `src/agent/scenarios.py`(시나리오 일괄 실행·비교표), 테스트 8개. 238 passed, #13·#24·#25·#26과 합친 상태 280 passed
+- 실제 모델(Sonnet 5.5, 2026-12-16, main+#13·#24·#25·#26·#27 합친 상태): 14개 약 13분. **decision 13/14, rule 13/14, 승인 요청 10/14, 실행 12/14**
+  - E01·E03: 새 공고에 `submit_application`까지 제안 → executor가 "공고 경로는 /companies/<slug>/jobs/ 형식" 재검증으로 거부(승인 없는 제출 없음 확인). 기대는 마감 일정만 → 메인 지시문 조정(CPA-9)
+  - E13: 확정 전 면접인데 `add_calendar_event`까지 제안·실행 → 조율 중이면 일정 등록 안 함 지시 필요(CPA-9)
+  - E14: 기대 SILENT·USER_REJECTED, 실제 ACT(일정만). 회신은 거절 기록을 지켜 다시 제안하지 않았지만, 거절 기록(overlay)에는 send_reply만 있어 일정 제안은 막히지 않음 → 정답지·데이터와 지시문 중 어디를 맞출지 호성님과 결정
+- 후속: 공고 jobs/ 기록 만들기, 지원 단계 갱신, 재검토 표시 필드(CPA-4)
 
 ## Decision
 Option A (세션 PR #27 위에 쌓기). 2026-12-16, 임도유 선택. #27 먼저 병합
