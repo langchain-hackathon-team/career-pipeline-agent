@@ -2,7 +2,7 @@
 
 - 상태: 확정 (2026-12-15, plans/CPA-47.md 옵션 B + intake 추가)
 - 코드: `src/agent/subagents/` · 테스트: `tests/test_subagents.py` · 실제 모델 확인: `python scripts/smoke_subagent.py`
-- 메인 연결(CPA-7): `from agent.subagents import SUBAGENTS` → `create_deep_agent(..., subagents=SUBAGENTS)`
+- 메인 연결(CPA-7): `create_deep_agent(..., subagents=build_subagents(workspace))`. backend와 같은 폴더를 넘긴다(CPA-54). `SUBAGENTS`는 기본 workspace용
 
 ## 원칙
 
@@ -82,7 +82,7 @@ intake ─▶ gatekeeper ─┬─▶ jd-analyst ─┬─▶ writer
   - 본문에 slots·제안 시각 밖의 시각이 있으면 NEED_INFO
   - 초안·slots에 다른 회사 이름·slug가 있으면 NEED_INFO
 - Decision 대응: `slots`가 있으면 `ACT`(일정 조율 승인 요청). `rule`은 팀 회의에서 `SCHEDULE_CONFLICT`를 정하기 전까지 `null`(CPA-40 8절).
-- 규칙 함수·훅은 `CPA_WORKSPACE`(없으면 저장소 `workspace/`)를 읽는다. 에이전트 backend를 임시 workspace로 만들 때는 같은 경로를 `CPA_WORKSPACE`로 넘겨야 한다.
+- 도구·훅은 `build_subagents(workspace)`로 받은 폴더를 읽는다(CPA-54). workspace를 넘기지 않으면 `CPA_WORKSPACE` → 저장소 `workspace/` 순서다. 환경 변수는 프로세스 전체에 하나라서 API 서버·병렬 실행에서는 인자로 넘긴다.
 
 ## 핏 채점 (CPA-19)
 

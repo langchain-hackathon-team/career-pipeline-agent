@@ -1,4 +1,9 @@
-"""서브에이전트 전용 도구. 메인의 외부 행동 도구(send_reply 등)는 CPA-46 범위라 여기 두지 않는다."""
+"""서브에이전트 전용 도구. 메인의 외부 행동 도구(send_reply 등)는 CPA-46 범위라 여기 두지 않는다.
+
+도구는 workspace에 묶어 만든다(CPA-54): make_tools(workspace)가 그 폴더를 읽는 도구를 돌려준다.
+build_agent(workspace=...)로 만든 임시 폴더와 같은 곳을 읽어야 하므로 환경 변수에 기대지 않는다.
+모듈 전역 run_gate·check_schedule·compute_pace_tool은 기본 workspace용(기존 import 호환)이다.
+"""
 from __future__ import annotations
 
 from langchain_core.tools import tool
@@ -24,7 +29,7 @@ def _evidence(r: GateResult) -> list[Evidence]:
     return [Evidence(path=p, excerpt=f"{r.rule}: {r.reason}") for p in r.evidence.split(", ") if p]
 
 
-def _ongoing_mail(event_path: str) -> bool:
+def _ongoing_mail(event_path: str, workspace=None) -> bool:
     """진행 중 전형이 있는 회사에서 온 메일인지 (LLM 분류가 아니라 inbox·지원 파일로 판단).
 
     읽기에 실패하면 False: 그 오류는 check_duplicate가 입력 오류로 다시 알린다.
@@ -32,28 +37,28 @@ def _ongoing_mail(event_path: str) -> bool:
     if not event_path:
         return False
     try:
-        ev, _, _ = checks.read_event(event_path)
+        ev, _, _ = checks.read_event(event_path, workspace)
     except (ValueError, FileNotFoundError, OSError, TypeError, KeyError):
         return False
-    return checks.in_progress_company(ev) is not None
+    return checks.in_progress_company(ev, workspace) is not None
 
 
-def _is_job_event(event_path: str) -> bool:
+def _is_job_event(event_path: str, workspace=None) -> bool:
     try:
-        ev, _, _ = checks.read_event(event_path)
+        ev, _, _ = checks.read_event(event_path, workspace)
     except (ValueError, FileNotFoundError, OSError, TypeError, KeyError):
         return False
     return ev.kind == "job"
 
 
-def _timeline_step(event_path, company_slug, job_id, today, deadline, process_weeks, company_type):
+def _timeline_step(event_path, company_slug, job_id, today, deadline, process_weeks, company_type, workspace=None):
     """전형 기간 검사 인자. 기존 공고는 '<slug>/<job-id>', 새 공고는 EventFacts 값으로 판단한다."""
     if job_id:
         ref = job_id if "/" in job_id else (f"{company_slug}/{job_id}" if company_slug else "")
         if ref:
             return (ref, today), {}, True, ""
         return (), {}, False, "job_id는 있는데 회사 폴더를 찾지 못함"
-    if _is_job_event(event_path):
+    if _is_job_event(event_path, workspace):
         kwargs = {"deadline": deadline or None, "process_weeks": process_weeks,
                   "company_type": company_type or "unknown"}
         return ("", today), kwargs, True, ""
@@ -61,7 +66,8 @@ def _timeline_step(event_path, company_slug, job_id, today, deadline, process_we
 
 
 def gate(event_path: str, company_slug: str, job_id: str, today: str, *,
-         deadline: str = "", process_weeks: int | None = None, company_type: str = "") -> GateReport:
+         deadline: str = "", process_weeks: int | None = None, company_type: str = "",
+         workspace=None) -> GateReport:
     """침묵 규칙 4개를 정해진 순서로 실행하고 처음 막힌 규칙에서 멈춘다. LLM 없이 결정적으로 돈다.
 
     순서: 중복·닫힘 → 쿨타임 → 전형 기간 → 이번 주 여력 (CPA-40 판정 순서).
@@ -70,9 +76,9 @@ def gate(event_path: str, company_slug: str, job_id: str, today: str, *,
     - 입력이 비어 실행할 수 없는 규칙은 skipped에 남긴다.
     - 규칙의 입력 오류와 미구현(NotImplementedError)은 NEED_INFO로 돌려 메인이 DEFER하게 한다.
     """
-    ongoing = _ongoing_mail(event_path)
+    ongoing = _ongoing_mail(event_path, workspace)
     t_args, t_kwargs, t_ready, t_why = _timeline_step(
-        event_path, company_slug, job_id, today, deadline, process_weeks, company_type)
+        event_path, company_slug, job_id, today, deadline, process_weeks, company_type, workspace)
     steps = [
         ("check_duplicate", (event_path,), {}, bool(event_path), "이벤트 경로 없음"),
         ("check_cooldown", (company_slug, today), {}, bool(company_slug) and not ongoing,
@@ -87,7 +93,7 @@ def gate(event_path: str, company_slug: str, job_id: str, today: str, *,
             skipped.append(f"{name}: {why}")
             continue
         try:
-            result = getattr(checks, name)(*args, **kwargs)
+            result = getattr(checks, name)(*args, **kwargs, workspace=workspace)
         except NotImplementedError:
             return GateReport(status="NEED_INFO", reason=f"규칙 미구현: {name}", blocked=False,
                               checks=results, skipped=skipped)
@@ -103,14 +109,6 @@ def gate(event_path: str, company_slug: str, job_id: str, today: str, *,
                                        evidence=evidence))
 
 
-@tool(response_format="content_and_artifact", description=prompts.RUN_GATE_TOOL)
-def run_gate(event_path: str, company_slug: str, job_id: str, today: str,
-             deadline: str = "", process_weeks: int | None = None, company_type: str = ""):
-    report = gate(event_path, company_slug, job_id, today, deadline=deadline,
-                  process_weeks=process_weeks, company_type=company_type)
-    return report.model_dump_json(), report
-
-
 # ---------- 일정 충돌·가용 시간 (CPA-51) ----------
 
 _KIND_LABEL = {"test": "테스트·과제", "interview": "면접", "document": "서류", "prep": "준비", "other": "기타"}
@@ -122,16 +120,16 @@ def _masked(c) -> str:
     return what + (f" 기간, {c.period_end}까지)" if c.period_end else ")")
 
 
-def schedule_check(event_path: str, date_: str, start: str, end: str, today: str):
+def schedule_check(event_path: str, date_: str, start: str, end: str, today: str, workspace=None):
     """(LLM에 보낼 dict, ScheduleResult | None). 입력 오류면 결과 없이 error만."""
     from rules import schedule
     from rules import workspace as wsf
 
     try:
-        ev, _, _ = checks.read_event(event_path)
-        company = checks.find_company(ev.company)
+        ev, _, _ = checks.read_event(event_path, workspace)
+        company = checks.find_company(ev.company, workspace)
         result = schedule.check(wsf.parse_date(date_), start, end or None, wsf.parse_date(today),
-                                exclude_company=company.slug if company else "")
+                                exclude_company=company.slug if company else "", workspace=workspace)
     except (ValueError, FileNotFoundError, OSError, TypeError, KeyError) as e:
         return {"error": f"입력 오류: {str(e).splitlines()[0] if str(e) else type(e).__name__}"}, None
     content = {
@@ -144,14 +142,6 @@ def schedule_check(event_path: str, date_: str, start: str, end: str, today: str
         "candidates": [{"date": str(s.date), "start": s.start, "end": s.end} for s in result.candidates],
     }
     return content, result
-
-
-@tool(response_format="content_and_artifact", description=prompts.CHECK_SCHEDULE_TOOL)
-def check_schedule(event_path: str, date: str, start: str, end: str, today: str):
-    import json
-
-    content, result = schedule_check(event_path, date, start, end, today)
-    return json.dumps(content, ensure_ascii=False), result
 
 
 # ---------- 페이스 계산 (CPA-13) ----------
@@ -176,7 +166,7 @@ def pace_assumptions(workspace=None) -> dict[str, float]:
     return values
 
 
-def pace_check(today: str, company_slug: str = "", job_id: str = ""):
+def pace_check(today: str, company_slug: str = "", job_id: str = "", workspace=None):
     """(LLM에 보낼 dict, 근거 포함 dict | None). 판정은 기존 compute_pace 산술 그대로, 직무 판단은 하지 않는다."""
     import math
 
@@ -186,16 +176,16 @@ def pace_check(today: str, company_slug: str = "", job_id: str = ""):
 
     try:
         t = wsf.parse_date(today)
-        root = wsf.root()
+        root = wsf.root(workspace)
         goal = load_goal(root)
         companies = load_companies(root)
         c = companies.get(company_slug) if company_slug else None
         slug_job = job_id.split("/")[-1] if job_id else ""
         weeks = c.jobs[slug_job].process_weeks if c and slug_job in c.jobs else None
-        process_weeks, used_table = checks.expected_weeks(weeks, c.company.type if c else "unknown")
+        process_weeks, used_table = checks.expected_weeks(weeks, c.company.type if c else "unknown", workspace)
         in_progress = [f"companies/{s}/applications/{j}.md" for s, cf in companies.items()
                        for j, a in cf.applications.items() if a.result == "in_progress"]
-        a = pace_assumptions()
+        a = pace_assumptions(workspace)
         span = (goal.job_search_deadline - goal.started_at).days
         elapsed = round(min(1.0, max(0.0, (t - goal.started_at).days / span)), 2) if span > 0 else 1.0
         weeks_left = (goal.job_search_deadline - t).days // 7
@@ -226,9 +216,37 @@ def pace_check(today: str, company_slug: str = "", job_id: str = ""):
     return content, {**content, "evidence": evidence}
 
 
-@tool(response_format="content_and_artifact", description=prompts.COMPUTE_PACE_TOOL)
-def compute_pace_tool(today: str, company_slug: str = "", job_id: str = ""):
+# ---------- workspace에 묶인 도구 (CPA-54) ----------
+
+def make_tools(workspace=None) -> dict:
+    """workspace를 읽는 서브에이전트 도구 3개. 모델이 보는 이름·인자·설명은 workspace와 무관하게 같다.
+
+    workspace=None이면 rules.workspace.root() 규칙(환경 변수 CPA_WORKSPACE → 저장소 workspace/)을 따른다.
+    """
     import json
 
-    content, artifact = pace_check(today, company_slug, job_id)
-    return json.dumps(content, ensure_ascii=False), artifact
+    @tool("run_gate", response_format="content_and_artifact", description=prompts.RUN_GATE_TOOL)
+    def run_gate(event_path: str, company_slug: str, job_id: str, today: str,
+                 deadline: str = "", process_weeks: int | None = None, company_type: str = ""):
+        report = gate(event_path, company_slug, job_id, today, deadline=deadline,
+                      process_weeks=process_weeks, company_type=company_type, workspace=workspace)
+        return report.model_dump_json(), report
+
+    @tool("check_schedule", response_format="content_and_artifact", description=prompts.CHECK_SCHEDULE_TOOL)
+    def check_schedule(event_path: str, date: str, start: str, end: str, today: str):
+        content, result = schedule_check(event_path, date, start, end, today, workspace=workspace)
+        return json.dumps(content, ensure_ascii=False), result
+
+    @tool("compute_pace_tool", response_format="content_and_artifact", description=prompts.COMPUTE_PACE_TOOL)
+    def compute_pace_tool(today: str, company_slug: str = "", job_id: str = ""):
+        content, artifact = pace_check(today, company_slug, job_id, workspace=workspace)
+        return json.dumps(content, ensure_ascii=False), artifact
+
+    return {"run_gate": run_gate, "check_schedule": check_schedule, "compute_pace_tool": compute_pace_tool}
+
+
+# 기본 workspace용 (기존 import 호환)
+_DEFAULT_TOOLS = make_tools()
+run_gate = _DEFAULT_TOOLS["run_gate"]
+check_schedule = _DEFAULT_TOOLS["check_schedule"]
+compute_pace_tool = _DEFAULT_TOOLS["compute_pace_tool"]
