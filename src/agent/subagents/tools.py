@@ -152,3 +152,83 @@ def check_schedule(event_path: str, date: str, start: str, end: str, today: str)
 
     content, result = schedule_check(event_path, date, start, end, today)
     return json.dumps(content, ensure_ascii=False), result
+
+
+# ---------- 페이스 계산 (CPA-13) ----------
+
+PACE_DEFAULTS = {"p_document": 0.3, "p_interview": 0.4, "p_final": 0.6}
+
+
+def pace_assumptions(workspace=None) -> dict[str, float]:
+    """pace-strategy SKILL.md 표에서 통과율 가정값을 읽는다(키가 맞고 마지막 칸이 숫자인 행만)."""
+    from rules import workspace as wsf
+
+    values = dict(PACE_DEFAULTS)
+    p = wsf.resolve("skills/pace-strategy/SKILL.md", workspace)
+    if p.exists():
+        for line in p.read_text(encoding="utf-8").splitlines():
+            cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.lstrip().startswith("|") else []
+            if len(cells) >= 2 and cells[0] in values:
+                try:
+                    values[cells[0]] = float(cells[-1])
+                except ValueError:
+                    continue
+    return values
+
+
+def pace_check(today: str, company_slug: str = "", job_id: str = ""):
+    """(LLM에 보낼 dict, 근거 포함 dict | None). 판정은 기존 compute_pace 산술 그대로, 직무 판단은 하지 않는다."""
+    import math
+
+    from rules import workspace as wsf
+    from rules.pace import compute_pace
+    from wsformat.load import load_companies, load_goal
+
+    try:
+        t = wsf.parse_date(today)
+        root = wsf.root()
+        goal = load_goal(root)
+        companies = load_companies(root)
+        c = companies.get(company_slug) if company_slug else None
+        slug_job = job_id.split("/")[-1] if job_id else ""
+        weeks = c.jobs[slug_job].process_weeks if c and slug_job in c.jobs else None
+        process_weeks, used_table = checks.expected_weeks(weeks, c.company.type if c else "unknown")
+        in_progress = [f"companies/{s}/applications/{j}.md" for s, cf in companies.items()
+                       for j, a in cf.applications.items() if a.result == "in_progress"]
+        a = pace_assumptions()
+        span = (goal.job_search_deadline - goal.started_at).days
+        elapsed = round(min(1.0, max(0.0, (t - goal.started_at).days / span)), 2) if span > 0 else 1.0
+        weeks_left = (goal.job_search_deadline - t).days // 7
+        pace = compute_pace(weeks_left, process_weeks, a["p_document"], a["p_interview"], a["p_final"],
+                            goal.confidence_target, len(in_progress), goal.weekly_capacity)
+    except (ValueError, FileNotFoundError, OSError, TypeError, KeyError) as e:
+        return {"error": f"입력 오류: {str(e).splitlines()[0] if str(e) else type(e).__name__}"}, None
+    weekly = None if math.isinf(pace.weekly_needed) else round(pace.weekly_needed, 1)
+    # 합격 확률(p_offer)은 사용자 문장에 쓰지 않으므로 LLM에 보내지 않는다 (CPA-39 비목표)
+    content = {
+        "pace_verdict": pace.verdict,
+        "weeks_left": weeks_left,
+        "process_weeks": process_weeks,
+        "elapsed_ratio": elapsed,
+        "in_progress": len(in_progress),
+        "total_needed": pace.total_needed,
+        "remaining": pace.remaining,
+        "weekly_needed": weekly,
+        "weekly_capacity": goal.weekly_capacity,
+        "target_role": goal.target_role,
+        "adjacent_roles": goal.adjacent_roles,
+    }
+    evidence = ["my/goal.md", "skills/pace-strategy/SKILL.md"] + in_progress
+    if c:
+        evidence.append(f"companies/{c.slug}/jobs/{slug_job}.md" if weeks else f"companies/{c.slug}/company.md")
+    if used_table:
+        evidence.append("skills/hiring-timeline/SKILL.md")
+    return content, {**content, "evidence": evidence}
+
+
+@tool(response_format="content_and_artifact", description=prompts.COMPUTE_PACE_TOOL)
+def compute_pace_tool(today: str, company_slug: str = "", job_id: str = ""):
+    import json
+
+    content, artifact = pace_check(today, company_slug, job_id)
+    return json.dumps(content, ensure_ascii=False), artifact

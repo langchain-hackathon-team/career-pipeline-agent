@@ -292,3 +292,54 @@ class FitScore(AgentMiddleware):
             "missing": [i.requirement for i in items if i.match != "full"],
             "evidence": evidence,
         })}
+
+
+_PROBABILITY = re.compile(r"\d+(?:\.\d+)?\s*%|확률")
+
+
+def _last_tool_artifact(state, name: str):
+    """서브에이전트가 마지막으로 부른 도구 name의 artifact. 부른 적 없으면 None."""
+    from langchain_core.messages import ToolMessage
+
+    for msg in reversed(state["messages"]):
+        if isinstance(msg, ToolMessage) and msg.name == name:
+            return msg.artifact if msg.artifact is not None else {"error": str(msg.content)}
+    return None
+
+
+class PaceFromTool(AgentMiddleware):
+    """strategist 출력 보정 (CPA-13 옵션 B): 페이스 숫자는 compute_pace_tool 결과로 덮어쓴다.
+
+    - 도구를 부르지 않았거나 도구가 오류를 냈으면 NEED_INFO (숫자 없이 판단하지 않는다)
+    - pace_verdict·weekly_needed·in_progress·elapsed_ratio는 도구 artifact 값으로 바꾼다. LLM이 쓴 값은 버린다
+    - advice에 확률·퍼센트가 있으면 NEED_INFO (CPA-39: 합격 확률을 사용자에게 말하지 않는다)
+    """
+
+    def after_agent(self, state, runtime):
+        from rules.schemas import Evidence
+
+        from .reports import StrategyReport
+
+        report = state.get("structured_response")
+        if not isinstance(report, StrategyReport) or report.status != "OK":
+            return None
+        art = _last_tool_artifact(state, "compute_pace_tool")
+        if art is None:
+            return {"structured_response": report.model_copy(update={
+                "status": "NEED_INFO", "reason": "compute_pace_tool을 부르지 않음"})}
+        if "error" in art:
+            return {"structured_response": report.model_copy(update={
+                "status": "NEED_INFO", "reason": f"페이스 계산 실패: {art['error']}"})}
+        if _PROBABILITY.search(report.advice):
+            return {"structured_response": report.model_copy(update={
+                "status": "NEED_INFO", "reason": "advice에 확률 표현이 있음 (사용자에게 합격 확률을 말하지 않는다)"})}
+        known = {e.path for e in report.evidence}
+        evidence = list(report.evidence) + [
+            Evidence(path=p, excerpt="compute_pace_tool 계산 근거") for p in art.get("evidence", []) if p not in known]
+        return {"structured_response": report.model_copy(update={
+            "pace_verdict": art["pace_verdict"],
+            "weekly_needed": art["weekly_needed"],
+            "in_progress": art["in_progress"],
+            "elapsed_ratio": art["elapsed_ratio"],
+            "evidence": evidence,
+        })}

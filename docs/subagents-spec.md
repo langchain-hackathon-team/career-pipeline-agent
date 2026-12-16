@@ -19,7 +19,7 @@
 | intake | 이벤트 원문 → 종류·회사·job_id·날짜·의심 문장 | 기본 읽기 | 없음 | Haiku 5.5 | 없음 | EventFacts | CPA-47 |
 | gatekeeper | 침묵 규칙 검사 | run_gate | 없음 | Haiku 5.5 | 없음 | GateReport | CPA-13 (규칙 본체 CPA-34~37) |
 | jd-analyst | 공고 요건 ↔ 이력서, 핏 점수 | 기본 읽기 (요건 찾기·판정은 LLM, 원문 대조·점수는 FitScore 훅) | fit-scoring | Sonnet 5.5 | 없음 | FitReport | CPA-19 |
-| strategist | 페이스, 직무 확장 판단 | (CPA-13: compute_pace_tool) | hiring-timeline | Sonnet 5.5 | 없음 | StrategyReport | CPA-13 |
+| strategist | 페이스, 직무 확장 판단 | compute_pace_tool (직무 관계·확장 판단은 LLM, 페이스 숫자는 PaceFromTool 훅이 도구 값으로 덮어씀) | hiring-timeline, pace-strategy | Sonnet 5.5 | 없음 | StrategyReport | CPA-13 |
 | writer | 자기소개서·회신·일정 조율·면접 준비 초안 | 기본 읽기·쓰기, check_schedule (CPA-51) | interview-prep | Sonnet 5.5 | `/drafts/**` | DraftReport | CPA-19 |
 
 모델은 `SUBAGENT_MODEL_<이름>` → `SUBAGENT_MODEL` → 기본값 순서로 정한다.

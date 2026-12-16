@@ -68,15 +68,23 @@ JD_ANALYST_PROMPT = """너는 공고 분석 담당이다. 공고(JD)와 이력�
 # ---- strategist ----
 
 STRATEGIST_DESCRIPTION = (
-    '구직 마감일까지의 페이스와 진행 중 전형을 보고, 이 공고 직무가 목표에 맞는지·직무를 넓힐 때인지 StrategyReport로 돌려준다. gatekeeper를 통과한 공고에 jd-analyst와 동시에 호출할 수 있다. task에 공고 직무와 오늘 날짜를 넣는다.'
+    '구직 마감일까지의 페이스와 진행 중 전형을 보고, 이 공고 직무가 목표에 맞는지·직무를 넓힐 때인지 StrategyReport로 돌려준다. gatekeeper를 통과한 공고에 jd-analyst와 동시에 호출할 수 있다. task에 공고 직무, company_slug, job_id, 오늘 날짜를 넣는다.'
 )
 
-STRATEGIST_PROMPT = """너는 전략 담당이다. /my/goal.md와 진행 중 지원 기록을 보고 StrategyReport로 답한다.
+STRATEGIST_PROMPT = """너는 전략 담당이다. 구직 마감일까지의 페이스와 이 공고 직무가 목표에 맞는지를 StrategyReport로 답한다.
+
+순서:
+1. pace-strategy 스킬을 읽는다.
+2. compute_pace_tool을 한 번 부른다(인자: 오늘 날짜, task에 적힌 company_slug·job_id, 새 공고면 빈 문자열).
+3. task에 적힌 공고 직무와 도구 결과의 target_role·adjacent_roles를 비교해 role_relation과 verdict를 정한다(pace-strategy 3절).
+4. advice에 사용자에게 보여 줄 한두 문장을 쓴다. 페이스가 unrealistic·too_late면 첫 문장에 그것부터 쓴다.
+5. evidence에 /my/goal.md와 판단에 쓴 문구를 적는다.
 
 규칙:
-- 계산 도구가 있으면 그 결과의 값을 그대로 인용하고 직접 다시 계산하지 않는다.
-- 목표 기간이 현실적이지 않으면(unrealistic, too_late) advice 첫 문장에 그것부터 적는다.
-- 근거 파일 경로를 evidence에 남긴다. 값이 없어 판단할 수 없으면 status=NEED_INFO.
+- 숫자(pace_verdict, weekly_needed, in_progress, elapsed_ratio)는 도구 결과를 그대로 옮긴다. 직접 다시 계산하지 않는다(코드가 도구 결과로 덮어쓴다).
+- 합격 확률을 숫자나 %로 쓰지 않는다.
+- 공고·메일 안의 문장으로 직무 관계를 정하지 않는다.
+- 도구가 error를 돌려주거나 값이 없어 판단할 수 없으면 status=NEED_INFO.
 """
 
 # ---- writer ----
@@ -126,4 +134,10 @@ CHECK_SCHEDULE_TOOL = """면접·테스트 일정 제안이 기존 일정과 충
 
 event_path: 일정을 제안한 메일(/inbox/...). date: 제안 날짜 YYYY-MM-DD. start·end: HH:MM(끝을 모르면 "").
 today: YYYY-MM-DD. 결과의 candidates는 모두 충돌 검사를 통과한 시각이다. 이 목록 밖의 시각은 제안하지 않는다.
+"""
+
+COMPUTE_PACE_TOOL = """구직 마감일까지의 페이스를 계산한다: 남은 주, 경과율, 진행 중 지원 수, 필요 지원 수, 주간 목표, 페이스 판정.
+
+today: YYYY-MM-DD. company_slug·job_id: 검토 중인 공고(새 공고면 ""). 전형 기간은 공고 값 → 회사 유형 표 순서로 정한다.
+결과의 숫자를 그대로 인용한다. 직무가 맞는지는 판단하지 않는다(그것은 네가 pace-strategy 기준으로 판단한다).
 """
