@@ -99,3 +99,19 @@ def test_default_subagents_still_work_without_argument():
     assert names == ["intake", "gatekeeper", "jd-analyst", "strategist", "writer"]
     tool_names = {t.name for s in build_subagents() for t in s.get("tools", [])}
     assert tool_names == {"run_gate", "check_schedule", "compute_pace_tool"}
+
+
+# ---- 메인 배선 ----
+
+def test_build_agent_passes_workspace_to_subagents(tmp_ws, monkeypatch):
+    """build_agent(workspace=...)가 서브에이전트 도구에도 같은 폴더를 넘기는지 (CPA-54)."""
+    import agent.build as b
+
+    seen = {}
+    monkeypatch.setattr(b, "create_deep_agent", lambda **kw: seen.update(kw) or "agent")
+    b.build_agent(model=scripted(), tools=[], workspace=tmp_ws)
+
+    gatekeeper = next(s for s in seen["subagents"] if s["name"] == "gatekeeper")
+    run_gate = next(t for t in gatekeeper["tools"] if t.name == "run_gate")
+    _, report = run_gate.func("/inbox/m01.md", "nuri-lab", "", "2026-12-16")
+    assert report.status == "OK"   # 저장소 workspace/였다면 입력 오류(NEED_INFO)

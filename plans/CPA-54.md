@@ -76,4 +76,5 @@ A (사용자 2026-12-16 19:58, "이슈 생성 후 검토하고 바로 구현", �
 - `docs/subagents-spec.md`: 메인 연결은 `build_subagents(workspace)`, 환경 변수 대신 인자 권장
 - 측정: 새 `tests/test_workspace_binding.py` 6개(환경 변수 없이 임시 폴더 전용 이벤트·초안·공고·goal). 전체 174 → 180 passed
   - 변이 검사: build_subagents가 workspace를 넘기지 않게 되돌리면 훅 테스트 2개 실패. 도구 테스트 3개는 workspace 없는 도구가 입력 오류·다른 값을 내는 것을 직접 비교
-- 남은 것: 임도유 님 `build.py`에서 `build_subagents(workspace=workspace)` 연결 후 E07 임시 폴더 재실행
+- `build.py`: subagents를 생략하면 `build_subagents(workspace)`로 만든다(사용자 요청으로 이 PR에 포함). 테스트 `test_build_agent_passes_workspace_to_subagents`: build_agent(workspace=임시 폴더)의 gatekeeper run_gate가 임시 폴더 이벤트를 읽는다. 되돌리면 실패. main 기준 전체 206 passed
+- 남은 것: E07 임시 폴더 실제 모델 재실행(임도유 님)
