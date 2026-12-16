@@ -18,7 +18,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | intake | 이벤트 원문 → 종류·회사·job_id·날짜·의심 문장 | 기본 읽기 | 없음 | Haiku 5.5 | 없음 | EventFacts | CPA-47 |
 | gatekeeper | 침묵 규칙 검사 | run_gate | 없음 | Haiku 5.5 | 없음 | GateReport | CPA-13 (규칙 본체 CPA-34~37) |
-| jd-analyst | 공고 요건 ↔ 이력서, 핏 점수 | (CPA-19: list_requirements) | fit-scoring | Sonnet 5.5 | 없음 | FitReport | CPA-19 |
+| jd-analyst | 공고 요건 ↔ 이력서, 핏 점수 | 기본 읽기 (요건 찾기·판정은 LLM, 원문 대조·점수는 FitScore 훅) | fit-scoring | Sonnet 5.5 | 없음 | FitReport | CPA-19 |
 | strategist | 페이스, 직무 확장 판단 | (CPA-13: compute_pace_tool) | hiring-timeline | Sonnet 5.5 | 없음 | StrategyReport | CPA-13 |
 | writer | 자기소개서·회신·일정 조율·면접 준비 초안 | 기본 읽기·쓰기, check_schedule (CPA-51) | interview-prep | Sonnet 5.5 | `/drafts/**` | DraftReport | CPA-19 |
 
@@ -83,3 +83,14 @@ intake ─▶ gatekeeper ─┬─▶ jd-analyst ─┬─▶ writer
   - 초안·slots에 다른 회사 이름·slug가 있으면 NEED_INFO
 - Decision 대응: `slots`가 있으면 `ACT`(일정 조율 승인 요청). `rule`은 팀 회의에서 `SCHEDULE_CONFLICT`를 정하기 전까지 `null`(CPA-40 8절).
 - 규칙 함수·훅은 `CPA_WORKSPACE`(없으면 저장소 `workspace/`)를 읽는다. 에이전트 backend를 임시 workspace로 만들 때는 같은 경로를 `CPA_WORKSPACE`로 넘겨야 한다.
+
+## 핏 채점 (CPA-19)
+
+- jd-analyst(LLM)는 fit-scoring 스킬 기준으로 공고에서 요건 줄을 찾아 종류(required·preferred·experience)와 판정(full·partial·none), 이력서 근거 줄을 낸다. JD 섹션 이름·형식에 대한 코드 규칙은 없다.
+- `FitScore` 훅(코드)이 하는 일:
+  - 요건 문장이 공고 원문에, 근거 줄이 `my/resume.md`에 실제로 있는지 대조(글머리표·공백 무시). 없으면 none으로 바꾸고 evidence에 적음
+  - 점수 = 100 × Σ(종류 가중치 × 판정 값) / Σ(종류 가중치). 가중치는 `skills/fit-scoring/SKILL.md` 3절 표
+  - `missing` = full이 아닌 요건
+  - 요건이 없으면 NEED_INFO
+- 일관성 측정(실제 API, 사용자 실행): `python scripts/fit_consistency.py`. 원본·섹션 이름 바꾼 공고·주입 문장 공고 × 5회. 합격선은 점수 범위 10 이하, 판정 일치율 90% 이상.
+- 프롬프트·도구 설명은 `src/agent/prompts.py` 한 곳에 둔다(CLAUDE.md).

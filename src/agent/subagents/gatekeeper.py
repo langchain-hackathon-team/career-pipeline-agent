@@ -1,6 +1,8 @@
 """gatekeeper: 침묵 규칙 검사. 판정은 run_gate(코드)가 하고, 결과는 훅이 도구 결과에서 그대로 옮긴다."""
 from __future__ import annotations
 
+from agent import prompts
+
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import ToolMessage
 
@@ -11,19 +13,9 @@ from .tools import run_gate
 NAME = "gatekeeper"
 DEFAULT_MODEL = HAIKU
 
-DESCRIPTION = (
-    "intake가 정리한 이벤트가 침묵 규칙(중복·쿨타임·전형 기간·주간 여력)에 막히는지 검사해 GateReport를 돌려준다. "
-    "intake 다음, 다른 서브에이전트보다 먼저 호출한다. task에 event_path, company_slug, job_id, 오늘 날짜와 "
-    "새 공고면 EventFacts의 deadline·process_weeks·company_type을 넣는다."
-)
+DESCRIPTION = prompts.GATEKEEPER_DESCRIPTION
 
-SYSTEM_PROMPT = """너는 문지기다. task에 적힌 값으로 run_gate를 정확히 한 번 호출하고 끝낸다.
-
-- 인자는 task에 적힌 event_path, company_slug, job_id, today, deadline, process_weeks, company_type을 그대로 쓴다.
-  비어 있으면 빈 문자열(process_weeks는 null)로 넘긴다.
-- 규칙을 직접 판단하거나 결과를 고치지 않는다. 결과는 시스템이 도구 결과에서 그대로 옮긴다.
-- 호출 뒤에는 한 줄로 "검사 완료"라고만 답한다.
-"""
+SYSTEM_PROMPT = prompts.GATEKEEPER_PROMPT
 
 
 class GateResultFromTool(AgentMiddleware):

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from langchain_core.tools import tool
 
+from agent import prompts
+
 from rules import checks
 from rules.schemas import Evidence, GateResult
 
@@ -101,15 +103,9 @@ def gate(event_path: str, company_slug: str, job_id: str, today: str, *,
                                        evidence=evidence))
 
 
-@tool(response_format="content_and_artifact")
+@tool(response_format="content_and_artifact", description=prompts.RUN_GATE_TOOL)
 def run_gate(event_path: str, company_slug: str, job_id: str, today: str,
              deadline: str = "", process_weeks: int | None = None, company_type: str = ""):
-    """새 이벤트가 침묵 규칙(중복·쿨타임·전형 기간·주간 여력)에 막히는지 한 번에 검사한다.
-
-    event_path: /inbox/ 이벤트 경로. company_slug: /companies/ 폴더 이름(모르면 "").
-    job_id: 기존 공고 id(새 공고면 ""). today: YYYY-MM-DD.
-    deadline·process_weeks·company_type: 새 공고일 때 EventFacts 값 그대로(없으면 "", null, "").
-    """
     report = gate(event_path, company_slug, job_id, today, deadline=deadline,
                   process_weeks=process_weeks, company_type=company_type)
     return report.model_dump_json(), report
@@ -150,13 +146,8 @@ def schedule_check(event_path: str, date_: str, start: str, end: str, today: str
     return content, result
 
 
-@tool(response_format="content_and_artifact")
+@tool(response_format="content_and_artifact", description=prompts.CHECK_SCHEDULE_TOOL)
 def check_schedule(event_path: str, date: str, start: str, end: str, today: str):
-    """면접·테스트 일정 제안이 기존 일정과 충돌하는지 계산하고, 충돌이면 대체 후보 시각을 돌려준다.
-
-    event_path: 일정을 제안한 메일(/inbox/...). date: 제안 날짜 YYYY-MM-DD. start·end: HH:MM(끝을 모르면 "").
-    today: YYYY-MM-DD. 결과의 candidates는 모두 충돌 검사를 통과한 시각이다. 이 목록 밖의 시각은 제안하지 않는다.
-    """
     import json
 
     content, result = schedule_check(event_path, date, start, end, today)

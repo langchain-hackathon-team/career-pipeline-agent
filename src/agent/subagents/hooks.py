@@ -204,3 +204,91 @@ def _date(s: str):
     from rules import workspace as wsf
 
     return wsf.parse_date(s)
+
+
+# ---------- 핏 점수 (CPA-19) ----------
+
+# fit-scoring 스킬 표가 비었을 때 쓰는 값. 원본은 workspace/skills/fit-scoring/SKILL.md 3절
+DEFAULT_WEIGHTS = {"required": 3.0, "preferred": 1.0, "experience": 1.0, "full": 1.0, "partial": 0.5, "none": 0.0}
+_BULLET = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
+
+
+def fit_weights(workspace=None) -> dict[str, float]:
+    """fit-scoring SKILL.md의 표에서 키가 가중치 이름이고 마지막 칸이 숫자인 행만 읽는다(설명용 표는 건너뜀)."""
+    from rules import workspace as wsf
+
+    weights = dict(DEFAULT_WEIGHTS)
+    p = wsf.resolve("skills/fit-scoring/SKILL.md", workspace)
+    if not p.exists():
+        return weights
+    for line in p.read_text(encoding="utf-8").splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")] if line.lstrip().startswith("|") else []
+        if len(cells) >= 2 and cells[0] in DEFAULT_WEIGHTS:
+            try:
+                weights[cells[0]] = float(cells[-1])
+            except ValueError:
+                continue
+    return weights
+
+
+def _norm(text: str) -> str:
+    """원문 대조용: 줄 앞 글머리표를 빼고 공백을 하나로."""
+    lines = [_BULLET.sub("", ln) for ln in text.splitlines()]
+    return " ".join(" ".join(lines).split())
+
+
+def score_items(items, weights) -> int:
+    total = sum(weights.get(i.kind, 0) for i in items)
+    if total <= 0:
+        return 0
+    got = sum(weights.get(i.kind, 0) * weights.get(i.match, 0) for i in items)
+    return round(100 * got / total)
+
+
+class FitScore(AgentMiddleware):
+    """jd-analyst 출력 보정: 요건·근거 줄을 원문과 대조하고 점수·부족 역량을 코드가 계산한다 (CPA-19 옵션 B).
+
+    - requirement가 공고 원문에 없거나 resume_line이 이력서에 없으면 그 항목을 none으로 내리고 evidence에 적는다
+    - score = 가중치 합산(fit-scoring 스킬 표), missing = full이 아닌 요건. LLM이 쓴 값은 버린다
+    - 요건이 하나도 없으면 NEED_INFO
+    """
+
+    def after_agent(self, state, runtime):
+        from rules import workspace as wsf
+        from rules.schemas import Evidence
+
+        from .reports import FitReport
+
+        report = state.get("structured_response")
+        if not isinstance(report, FitReport) or report.status != "OK":
+            return None
+        if not report.items:
+            return {"structured_response": report.model_copy(update={
+                "status": "NEED_INFO", "reason": "공고에서 요건을 찾지 못함", "score": 0, "missing": []})}
+        try:
+            jd = _norm(wsf.resolve(wsf.rel(report.job_path)).read_text(encoding="utf-8"))
+            resume = _norm(wsf.resolve("my/resume.md").read_text(encoding="utf-8"))
+        except (OSError, ValueError) as e:
+            return {"structured_response": report.model_copy(update={
+                "status": "NEED_INFO", "reason": f"공고·이력서를 읽지 못함: {e}"})}
+
+        items, notes = [], []
+        for it in report.items:
+            fixed = it
+            if _norm(it.requirement) not in jd:
+                fixed = it.model_copy(update={"match": "none"})
+                notes.append(f"{it.id}: 요건 문장이 공고 원문에 없음")
+            elif it.match != "none" and (not it.resume_line or _norm(it.resume_line) not in resume):
+                fixed = it.model_copy(update={"match": "none", "resume_line": ""})
+                notes.append(f"{it.id}: 근거 줄이 이력서에 없음")
+            items.append(fixed)
+
+        weights = fit_weights()
+        evidence = list(report.evidence) + [
+            Evidence(path=wsf.rel(report.job_path), excerpt=f"원문 대조로 none 처리: {n}") for n in notes]
+        return {"structured_response": report.model_copy(update={
+            "items": items,
+            "score": score_items(items, weights),
+            "missing": [i.requirement for i in items if i.match != "full"],
+            "evidence": evidence,
+        })}
