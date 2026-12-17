@@ -4,8 +4,10 @@
 - 실행 → 승인 대기 → 결정 → 재개: agent.session(start_event·resume_event). 승인은 decide 콜백이 사람 대신 정한다
   (시나리오 재생은 expected.json 의 approval.user, CLI 는 --approve / --reject).
 - 끝난 뒤: 원문 해시를 logs/seen.jsonl 에 남기고 이벤트를 inbox 밖으로 옮긴다(같은 원문 한 번만 처리, CPA-42).
-  메일은 회사 폴더가 있으면 companies/<slug>/mail/<날짜>-<hash8>.md, 그 밖(공고, 모르는 회사)은 logs/processed/.
-  공고를 jobs/<id>.md 로 만드는 일(role 등 판단이 필요)과 지원 단계 갱신은 이번 범위 밖이다.
+  메일은 회사 폴더가 있으면 companies/<slug>/mail/<날짜>-<hash8>.md, ACT 로 처리한 새 공고는
+  companies/<slug>/jobs/<event-id>.md(agent.records, CPA-64), 그 밖(침묵한 공고, 모르는 회사)은 logs/processed/.
+- 끝난 뒤 (CPA-64): 실행 기록(agent.trace)을 logs/runs/<event-id>.json·.md 로 남기고, intake 사실로
+  지원 단계를 갱신한다(agent.records). 판단은 하지 않는다: intake 가 뽑은 사실과 Decision 만 옮긴다.
 - DEFER 는 옮기지 않고 해시도 남기지 않는다. revisit_at 이 되면 다시 판단한다(CPA-62 결정 12/16):
   중복 검사에 걸리지 않고, 판단 로그에 같은 event 의 새 줄이 생기며, 재검토는 MAX_REVISITS 번까지.
 
@@ -26,7 +28,8 @@ from rules.checks import find_company, read_event
 from rules.workspace import body_hash
 from wsformat.schema import Mail
 
-from . import session
+from . import records, session
+from .trace import RunTrace, summarize, write_trace
 
 MAX_REVISITS = 2          # DEFER 재검토 상한 (첫 판단 + 2번)
 MAX_ROUNDS = 5            # 한 이벤트에서 승인 대기 → 재개를 반복하는 최대 횟수 (무한 루프 방지)
@@ -79,25 +82,37 @@ def pending_events(workspace: Path, today: date | str) -> list[str]:
 
 # ---------- 끝난 이벤트 정리 ----------
 
-def archive_event(event_id: str, *, workspace: Path, decision: dict | None) -> str:
-    """원문 해시를 seen.jsonl 에 남기고 이벤트를 inbox 밖으로 옮긴다. 옮긴 경로(workspace 기준)를 돌려준다."""
+def archive_event(event_id: str, *, workspace: Path, decision: dict | None, facts: dict | None = None) -> str:
+    """원문 해시를 seen.jsonl 에 남기고 이벤트를 inbox 밖으로 옮긴다. 옮긴 경로(workspace 기준)를 돌려준다.
+
+    facts(intake 의 EventFacts)가 있으면: ACT 로 처리한 새 공고는 jobs/ 에 등록하고, 메일에는 job_id 를 적는다.
+    """
     ws = Path(workspace)
+    facts = facts or {}
     rel = session.event_rel(event_id)
     ev, body, _ = read_event(rel, ws)
     h = body_hash(body)
     src = ws / rel
     company = find_company(ev.company, ws) if ev.kind == "mail" else None
-    if company is not None:
+    job = (records.register_job(event_id, ev, body, h, facts, workspace=ws)
+           if (decision or {}).get("decision") == "ACT" else None)
+    if job is not None:
+        dest, text = job, None
+    elif company is not None:
         dest = ws / "companies" / company.slug / "mail" / f"{ev.received.isoformat()}-{h[:8]}.md"
-        meta = Mail(received=ev.received, sender=ev.sender, subject=ev.subject, source_hash=h)
+        job_id = facts.get("job_id") if facts.get("company_slug") == company.slug else None
+        if job_id and not (ws / "companies" / company.slug / "jobs" / f"{job_id}.md").is_file():
+            job_id = None
+        meta = Mail(received=ev.received, sender=ev.sender, subject=ev.subject, job_id=job_id or None, source_hash=h)
         text = "---\n" + yaml.safe_dump(meta.model_dump(mode="json"), allow_unicode=True, sort_keys=False) + "---\n" + body
     else:
         dest = ws / "logs" / "processed" / f"{event_id}.md"
         text = src.read_text(encoding="utf-8")
-    if dest.exists():                       # 같은 날 같은 원문: 이미 옮겨 둔 것이 있으면 덮지 않는다
-        dest = dest.with_name(f"{dest.stem}-{event_id}.md")
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(text, encoding="utf-8")
+    if text is not None:
+        if dest.exists():                   # 같은 날 같은 원문: 이미 옮겨 둔 것이 있으면 덮지 않는다
+            dest = dest.with_name(f"{dest.stem}-{event_id}.md")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(text, encoding="utf-8")
     seen = ws / "logs" / "seen.jsonl"
     seen.parent.mkdir(parents=True, exist_ok=True)
     with seen.open("a", encoding="utf-8") as f:
@@ -126,8 +141,47 @@ def handle_event(event_id: str, today: date | str, *, workspace: Path, decide: D
     else:
         raise RuntimeError(f"승인 대기가 {MAX_ROUNDS}번 넘게 반복됨: {event_id}")
     decision = res.get("decision") or {}
-    res["archived"] = None if decision.get("decision") == "DEFER" else archive_event(event_id, workspace=ws, decision=decision)
+    trace = record_trace(event_id, res, workspace=ws, agent_factory=agent_factory, checkpointer=checkpointer)
+    facts = trace.facts if trace else None
+    res["usage"] = trace.usage.model_dump() if trace else None
+    updated = (records.update_application(event_id, facts, decision, _date(today), workspace=ws)
+               if facts else None)
+    res["updated"] = updated.relative_to(ws).as_posix() if updated else None
+    res["archived"] = (None if decision.get("decision") == "DEFER"
+                       else archive_event(event_id, workspace=ws, decision=decision, facts=facts))
     return res
+
+
+def _date(today: date | str) -> date:
+    return today if isinstance(today, date) else date.fromisoformat(str(today))
+
+
+def record_trace(event_id: str, res: dict, *, workspace: Path, agent_factory: session.AgentFactory,
+                 checkpointer: Any) -> RunTrace | None:
+    """끝난 세션의 상태를 checkpointer 에서 다시 읽어 실행 기록을 남긴다 (CPA-64). 상태가 없으면 None."""
+    ws = Path(workspace)
+    cp = checkpointer if checkpointer is not None else session.sqlite_checkpointer(ws)
+    state = agent_factory(ws, cp).get_state({"configurable": {"thread_id": res["thread_id"]}}).values
+    if not state:
+        return None
+    trace = summarize(state, event_id, ws)
+    write_trace(trace, ws)
+    return trace
+
+
+def inbox_report(results: list[dict]) -> str:
+    """inbox 일괄 처리 요약: 판단 종류별 건수, 하네스 기능 사용 합계, 이벤트별 한 줄."""
+    counts = {k: sum(1 for r in results if (r.get("decision") or {}).get("decision") == k) for k in ("ACT", "DEFER", "SILENT")}
+    keys = ("planning_updates", "subagent_calls", "files_read", "drafts_written", "approval_requests")
+    labels = ("계획 갱신", "서브에이전트", "읽은 파일", "초안", "승인 요청")
+    total = {k: sum((r.get("usage") or {}).get(k, 0) for r in results) for k in keys}
+    lines = [f"inbox {len(results)}건 처리: ACT {counts['ACT']} · DEFER {counts['DEFER']} · SILENT {counts['SILENT']}",
+             "하네스 사용: " + " · ".join(f"{label} {total[k]}" for k, label in zip(keys, labels)), ""]
+    for r in results:
+        d = r.get("decision") or {}
+        extra = f", 갱신 {r['updated']}" if r.get("updated") else ""
+        lines.append(f"- {r['event']}: {d.get('decision')} {d.get('rule')} → {r.get('archived') or '보류(inbox 유지)'}{extra}")
+    return "\n".join(lines)
 
 
 def replay_inbox(workspace: Path, today: date | str, *, decide: Decider = approve_all,
@@ -150,9 +204,7 @@ def main(argv: list[str] | None = None) -> int:
     ws = Path(a.workspace)
     results = ([handle_event(a.event, a.today, workspace=ws, decide=decide)] if a.event
                else replay_inbox(ws, a.today, decide=decide))
-    for r in results:
-        d = r.get("decision") or {}
-        print(f"{r['event']}: {d.get('decision')} {d.get('rule')} → {r['archived'] or '보류(inbox 유지)'}")
+    print(inbox_report(results))
     return 0
 
 
