@@ -156,20 +156,22 @@ EVENT_MESSAGE_TODAY = EVENT_MESSAGE + "\n오늘 날짜: {today}"
 SEND_REPLY = (
     "전형 메일(서류 합격·면접 일정 등)의 원래 발신자에게 /drafts/<이벤트 id>/의 회신 초안을 보내자고 제안한다. "
     "사람이 승인해야 보내지며, 받는 사람은 원래 발신자만 허용된다. "
-    "writer가 초안을 만든 뒤, Decision이 ACT일 때만 부른다. /my/rejections.md에 같은 이벤트의 send_reply가 있으면 부르지 않는다.\n"
+    "writer가 초안을 만든 뒤, Decision이 ACT일 때만 부른다. /my/rejections.md에 같은 이벤트, 또는 같은 전형·같은 일정에 대한 send_reply 거절이 있으면 부르지 않는다(재안내 메일 포함).\n"
     "인자: to = 이벤트 메일의 발신자 주소, draft_path = '/drafts/<이벤트 id>/<파일>.md'"
 )
 
 ADD_CALENDAR_EVENT = (
     "서류 마감·테스트·면접 일정을 캘린더에 추가하자고 제안한다. 사람이 승인해야 추가된다. "
-    "날짜가 원문에 확정돼 있을 때만 부른다(\"추후 안내\"면 부르지 않고 DEFER).\n"
+    "날짜가 원문에 확정돼 있을 때만 부른다(\"추후 안내\"면 부르지 않고 DEFER). "
+    "일정 조율로 다른 시간을 요청하는 면접, 사용자가 회신을 직접 하겠다고 거절한 일정은 등록하지 않는다.\n"
     "인자: date = YYYY-MM-DD, kind = document|test|interview|prep|other, company = 회사 slug(/companies/ 폴더 이름), title = 짧은 제목, "
     "start·end = 'HH:MM'(24시간, 원문에 시각이 있을 때만), end_date = YYYY-MM-DD(과제 기간처럼 여러 날 일정일 때만)"
 )
 
 SUBMIT_APPLICATION = (
     "이 이벤트의 공고에 /drafts/<이벤트 id>/의 서류로 지원하자고 제안한다. 사람이 승인해야 제출된다. "
-    "gatekeeper를 통과하고 jd-analyst·strategist가 지원 가치가 있다고 본 공고에만 부른다.\n"
+    "gatekeeper를 통과하고 jd-analyst·strategist가 지원 가치가 있다고 본 공고에만 부른다. "
+    "공고가 /companies/<slug>/jobs/<job-id>.md로 등록돼 있을 때만 부른다. /inbox/로 막 들어온 새 공고에는 부르지 않는다.\n"
     "인자: job_path = '/companies/<slug>/jobs/<job-id>.md', draft_dir = '/drafts/<이벤트 id>/'"
 )
 
