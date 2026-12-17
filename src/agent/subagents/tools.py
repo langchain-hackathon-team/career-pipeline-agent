@@ -187,7 +187,31 @@ def goal_change_rejected(workspace=None) -> bool:
     return False
 
 
-def pace_check(today: str, company_slug: str = "", job_id: str = "", workspace=None):
+def _pace_weeks(company_slug, job_id, process_weeks, company_type, companies, workspace=None):
+    """전형 기간 (주, 출처, 근거 경로들). 우선순위는 gate의 check_timeline과 같다 (CPA-70).
+
+    - 회사 폴더에 있는 공고(job_id, '<slug>/<job-id>'도 허용): 공고 파일 process_weeks → 그 회사 type 표. task 값은 무시
+    - 새 공고(job_id 없음): task의 process_weeks(EventFacts) → task의 company_type 표(비면 unknown)
+    """
+    if (job_id or "").strip():
+        ref = job_id if "/" in job_id else f"{company_slug}/{job_id}"
+        slug, jid = checks.job_ref(ref)
+        c = companies.get(slug)
+        if c is None or jid not in c.jobs:
+            raise FileNotFoundError(f"공고 파일 없음: companies/{slug}/jobs/{jid}.md")
+        weeks, used_table = checks.expected_weeks(c.jobs[jid].process_weeks, c.company.type, workspace)
+        if not used_table:
+            return weeks, "job_file", [f"companies/{slug}/jobs/{jid}.md"]
+        return weeks, "timeline_table", [f"companies/{slug}/company.md", "skills/hiring-timeline/SKILL.md"]
+    if process_weeks is not None and (isinstance(process_weeks, bool) or not isinstance(process_weeks, int)
+                                      or process_weeks < 0):
+        raise ValueError(f"process_weeks 는 0 이상 정수: {process_weeks!r}")
+    weeks, used_table = checks.expected_weeks(process_weeks, company_type or "unknown", workspace)
+    return (weeks, "timeline_table", ["skills/hiring-timeline/SKILL.md"]) if used_table else (weeks, "event", [])
+
+
+def pace_check(today: str, company_slug: str = "", job_id: str = "", process_weeks: int | None = None,
+               company_type: str = "", workspace=None):
     """(LLM에 보낼 dict, 근거 포함 dict | None). 판정은 기존 compute_pace 산술 그대로, 직무 판단은 하지 않는다."""
     import math
 
@@ -200,10 +224,8 @@ def pace_check(today: str, company_slug: str = "", job_id: str = "", workspace=N
         root = wsf.root(workspace)
         goal = load_goal(root)
         companies = load_companies(root)
-        c = companies.get(company_slug) if company_slug else None
-        slug_job = job_id.split("/")[-1] if job_id else ""
-        weeks = c.jobs[slug_job].process_weeks if c and slug_job in c.jobs else None
-        process_weeks, used_table = checks.expected_weeks(weeks, c.company.type if c else "unknown", workspace)
+        weeks, weeks_source, weeks_evidence = _pace_weeks(company_slug, job_id, process_weeks, company_type,
+                                                          companies, workspace)
         in_progress = [f"companies/{s}/applications/{j}.md" for s, cf in companies.items()
                        for j, a in cf.applications.items() if a.result == "in_progress"]
         apps = {f"companies/{s}/applications/{j}.md": a for s, cf in companies.items()
@@ -215,7 +237,7 @@ def pace_check(today: str, company_slug: str = "", job_id: str = "", workspace=N
         span = (goal.job_search_deadline - goal.started_at).days
         elapsed = round(min(1.0, max(0.0, (t - goal.started_at).days / span)), 2) if span > 0 else 1.0
         weeks_left = (goal.job_search_deadline - t).days // 7
-        pace = compute_pace(weeks_left, process_weeks, a["p_document"], a["p_interview"], a["p_final"],
+        pace = compute_pace(weeks_left, weeks, a["p_document"], a["p_interview"], a["p_final"],
                             goal.confidence_target, len(in_progress), goal.weekly_capacity)
     except (ValueError, FileNotFoundError, OSError, TypeError, KeyError) as e:
         return {"error": f"입력 오류: {str(e).splitlines()[0] if str(e) else type(e).__name__}"}, None
@@ -224,7 +246,8 @@ def pace_check(today: str, company_slug: str = "", job_id: str = "", workspace=N
     content = {
         "pace_verdict": pace.verdict,
         "weeks_left": weeks_left,
-        "process_weeks": process_weeks,
+        "process_weeks": weeks,
+        "process_weeks_source": weeks_source,  # job_file(공고 파일) · event(새 공고 원문, EventFacts) · timeline_table(표)
         "elapsed_ratio": elapsed,
         "in_progress": len(in_progress),
         "total_needed": pace.total_needed,
@@ -238,10 +261,7 @@ def pace_check(today: str, company_slug: str = "", job_id: str = "", workspace=N
         "adjacent_roles": goal.adjacent_roles,
     }
     evidence = ["my/goal.md", "skills/pace-strategy/SKILL.md"] + in_progress
-    if c:
-        evidence.append(f"companies/{c.slug}/jobs/{slug_job}.md" if weeks else f"companies/{c.slug}/company.md")
-    if used_table:
-        evidence.append("skills/hiring-timeline/SKILL.md")
+    evidence += [p for p in weeks_evidence if p not in evidence]
     evidence += [p for p in apps if p not in evidence]  # 지원 수·서류 통과 수 근거
     if rejected_shift:
         evidence.append(REJECTIONS)
@@ -270,8 +290,9 @@ def make_tools(workspace=None) -> dict:
         return json.dumps(content, ensure_ascii=False), result
 
     @tool("compute_pace_tool", response_format="content_and_artifact", description=prompts.COMPUTE_PACE_TOOL)
-    def compute_pace_tool(today: str, company_slug: str = "", job_id: str = ""):
-        content, artifact = pace_check(today, company_slug, job_id, workspace=workspace)
+    def compute_pace_tool(today: str, company_slug: str = "", job_id: str = "", process_weeks: int | None = None,
+                          company_type: str = ""):
+        content, artifact = pace_check(today, company_slug, job_id, process_weeks, company_type, workspace=workspace)
         return json.dumps(content, ensure_ascii=False), artifact
 
     return {"run_gate": run_gate, "check_schedule": check_schedule, "compute_pace_tool": compute_pace_tool}

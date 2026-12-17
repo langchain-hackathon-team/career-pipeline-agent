@@ -20,12 +20,22 @@ strategist가 따르는 기준이다. 숫자 계산(남은 주, 경과율, 필�
 
 ## 2. 페이스 판정 (도구 결과를 그대로 인용)
 
-| 판정 | 뜻 | 할 일 |
-| --- | --- | --- |
-| relaxed | 주간 목표가 여력의 80% 이하 | 직무 판단만 |
-| tight | 주간 목표가 여력 안이지만 빠듯함 | advice에 빠듯하다고 한 문장 |
-| unrealistic | 주간 목표가 여력을 넘음 | advice 첫 문장에 알림(목표 기간이 현실적이지 않음, CPA-39) |
-| too_late | 남은 기간이 전형 기간보다 짧음 | advice 첫 문장에 알림 |
+| 판정 | 뜻 |
+| --- | --- |
+| relaxed | 주간 목표가 여력의 80% 이하 |
+| tight | 주간 목표가 여력 안이지만 빠듯함 |
+| unrealistic | 주간 목표가 여력을 넘음 |
+| too_late | 남은 기간이 전형 기간보다 짧음 |
+
+advice에 페이스를 쓰는 자리 (같은 경고가 모든 지원 카드에 붙지 않게, CPA-70):
+
+| 상황 | advice |
+| --- | --- |
+| verdict=STRATEGY_SHIFT, 또는 pace_verdict=too_late | 첫 문장에 페이스 (목표일까지 남은 기간, 진행 중 전형 수) |
+| verdict=ok, pace_verdict=unrealistic·tight | 공고 이야기 뒤 마지막에 사실 한 문장 ("목표일까지 주 4~5건씩 지원해야 해요"). "비현실적" 같은 단정은 쓰지 않는다 |
+| pace_verdict=relaxed | 페이스 문장 없음 |
+
+판정 값(pace_verdict, weekly_needed)은 Report에 그대로 남으므로 판단 로그에서 확인할 수 있다.
 
 ## 3. 직무 판단
 

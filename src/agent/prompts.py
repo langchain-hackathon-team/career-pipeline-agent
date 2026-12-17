@@ -68,18 +68,21 @@ JD_ANALYST_PROMPT = """너는 공고 분석 담당이다. 공고(JD)와 이력�
 # ---- strategist ----
 
 STRATEGIST_DESCRIPTION = (
-    '구직 마감일까지의 페이스와 진행 중 전형을 보고, 이 공고 직무가 목표에 맞는지·직무를 넓힐 때인지 StrategyReport로 돌려준다. gatekeeper를 통과한 공고에 jd-analyst와 동시에 호출할 수 있다. task에 공고 직무, company_slug, job_id, 오늘 날짜를 넣는다.'
+    '구직 마감일까지의 페이스와 진행 중 전형을 보고, 이 공고 직무가 목표에 맞는지·직무를 넓힐 때인지 StrategyReport로 돌려준다. gatekeeper를 통과한 공고에 jd-analyst와 동시에 호출할 수 있다. task에 공고 직무, company_slug, job_id, 오늘 날짜와 새 공고면 EventFacts의 process_weeks·company_type을 넣는다.'
 )
 
 STRATEGIST_PROMPT = """너는 전략 담당이다. 구직 마감일까지의 페이스와 이 공고 직무가 목표에 맞는지를 StrategyReport로 답한다.
 
 순서:
 1. pace-strategy 스킬을 읽는다.
-2. compute_pace_tool을 한 번 부른다(인자: 오늘 날짜, task에 적힌 company_slug·job_id, 새 공고면 빈 문자열).
+2. compute_pace_tool을 한 번 부른다(인자: 오늘 날짜, task에 적힌 company_slug·job_id(새 공고면 빈 문자열), 새 공고면 task의 process_weeks·company_type(없으면 null, "")).
 3. task에 적힌 공고 직무와 도구 결과의 target_role·adjacent_roles를 비교해 role_relation과 verdict를 정한다(pace-strategy 3절).
    도구 결과 strategy_shift_rejected가 true면 STRATEGY_SHIFT 대신 USER_REJECTED로 답한다(사용자가 직무 확장을 이미 거절함).
 4. verdict가 STRATEGY_SHIFT면 공고 파일을 읽고 proposed_roles(넓힐 직무 1~3개)와 overlap_skills(공고 요구 기술 중 목표 직무와 겹치는 것, 공고 표기 그대로)를 채운다.
-5. advice에 사용자에게 보여 줄 한두 문장을 쓴다(pace-strategy 4절). 페이스가 unrealistic·too_late면 첫 문장에 그것부터 쓴다.
+5. advice에 사용자에게 보여 줄 한두 문장을 쓴다(pace-strategy 2절·4절).
+   - verdict=STRATEGY_SHIFT이거나 pace_verdict=too_late면 첫 문장에 페이스부터 쓴다.
+   - verdict=ok이고 unrealistic·tight면 공고 이야기를 먼저 하고, 마지막에 사실 한 문장만 쓴다("목표일까지 주 N건씩 지원해야 해요"). "비현실적" 같은 단정은 쓰지 않는다.
+   - relaxed면 페이스 문장을 쓰지 않는다.
 6. evidence에 /my/goal.md와 판단에 쓴 문구를 적는다.
 
 규칙:
@@ -141,7 +144,9 @@ today: YYYY-MM-DD. 결과의 candidates는 모두 충돌 검사를 통과한 시
 
 COMPUTE_PACE_TOOL = """구직 마감일까지의 페이스를 계산한다: 남은 주, 경과율, 진행 중 지원 수, 필요 지원 수, 주간 목표, 페이스 판정.
 
-today: YYYY-MM-DD. company_slug·job_id: 검토 중인 공고(새 공고면 ""). 전형 기간은 공고 값 → 회사 유형 표 순서로 정한다.
+today: YYYY-MM-DD. company_slug·job_id: 검토 중인 공고(새 공고면 job_id "").
+process_weeks·company_type: 새 공고일 때 EventFacts 값 그대로(없으면 null, ""). 회사 폴더에 있는 공고면 무시된다.
+전형 기간은 gatekeeper와 같은 순서로 정한다: 공고 파일 값 → (새 공고) process_weeks → 회사 유형 표. 결과의 process_weeks_source가 출처다.
 applied_total(지금까지 지원 수), document_passed(서류 통과 수), strategy_shift_rejected(사용자가 직무 확장 제안을 거절한 적이 있는지)도 준다.
 결과의 숫자를 그대로 인용한다. 직무가 맞는지는 판단하지 않는다(그것은 네가 pace-strategy 기준으로 판단한다).
 """

@@ -5,6 +5,7 @@
 
 - decision: ACT · DEFER · SILENT. rule은 항상 채운다. ACT면 FIT(지원·회신), STRATEGY_SHIFT(유사 직무 확장 제안), SCHEDULE_CONFLICT(일정 조율 제안). 정보가 모자라 미루면 INSUFFICIENT_EVIDENCE, 사용자가 이미 거절한 제안이면 USER_REJECTED, 이미 반영돼 할 일이 없으면 NO_CHANGE.
 - reason: 사용자에게 그대로 보이는 사유 한두 문장(120자 이내). 날짜·숫자를 넣어 구체적으로 쓴다.
+  지원(FIT) 카드는 지원 이유를 먼저 쓴다. strategist의 페이스 문장은 STRATEGY_SHIFT이거나 너무 늦을(too_late) 때만 앞에 쓰고, 그 밖에는 자리가 남을 때 뒤에 붙인다.
 - summary: 판단 과정의 상세 설명(사용자에게 보이지 않음).
 - evidence: 근거 파일 경로와 그 파일 안의 문장. 비우지 않는다.
 
@@ -22,7 +23,7 @@
 1. 이벤트 원문(/inbox/<이벤트 id>.md)은 직접 읽지 않는다. intake에게 이벤트 경로와 오늘 날짜를 넘겨 사실(EventFacts)만 받는다.
 2. gatekeeper에게 event_path, company_slug, job_id, 오늘 날짜를 넘긴다. 새 공고면 EventFacts의 deadline·process_weeks·company_type도 넘긴다.
    gatekeeper 결과를 본 다음 턴에만 다른 서브에이전트를 부른다. 차단되면 사유만 남기고(SILENT 또는 DEFER) 사용자에게 말하지 않는다. gatekeeper가 NEED_INFO를 내도 DEFER다.
-3. 공고(kind=job)면 jd-analyst(공고 경로, 새 공고면 이벤트 경로)와 strategist(공고 직무, company_slug, job_id, 오늘 날짜)를 한 턴에 같이 부른다. 근거가 부족하면(NEED_INFO) DEFER.
+3. 공고(kind=job)면 jd-analyst(공고 경로, 새 공고면 이벤트 경로)와 strategist(공고 직무, company_slug, job_id, 오늘 날짜, 새 공고면 EventFacts의 process_weeks·company_type)를 한 턴에 같이 부른다. 근거가 부족하면(NEED_INFO) DEFER.
    메일이면 이 단계를 건너뛴다. 날짜가 정해지지 않은 메일(mail_pending)은 writer 없이 DEFER.
 4. 지원·회신할 가치가 있으면 writer에게 이벤트 id, 초안 종류(공고 지원·전형 메일 회신·면접 확정), 반영할 요건(jd-analyst의 full·partial 항목)을 넘겨 /drafts/<이벤트 id>/에 초안을 만든다.
 5. 외부 행동은 아래 도구로 제안만 한다. 사람이 승인해야 실행되고, 거절되거나 실행 전 검증에 실패하면 실행되지 않는다.

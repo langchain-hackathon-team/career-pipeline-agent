@@ -37,7 +37,7 @@ intake ─▶ gatekeeper ─┬─▶ jd-analyst ─┬─▶ writer
 | --- | --- | --- |
 | intake | 이벤트 경로, 오늘 날짜 | 항상 gatekeeper로. NEED_INFO면 DEFER |
 | gatekeeper | event_path, company_slug, job_id, today, 새 공고면 deadline·process_weeks·company_type (EventFacts 값 그대로) | `blocked=true`면 그 rule로 SILENT/DEFER하고 끝. NEED_INFO면 DEFER |
-| jd-analyst · strategist | 공고 경로(새 공고면 이벤트 경로), 공고 직무, 오늘 날짜 | 공고 이벤트(`kind=job`)일 때만. 서로 의존이 없어 동시에 호출 |
+| jd-analyst · strategist | 공고 경로(새 공고면 이벤트 경로), 공고 직무, 오늘 날짜. strategist는 company_slug·job_id와 새 공고면 process_weeks·company_type(EventFacts 값 그대로, gatekeeper와 같은 전형 기간) | 공고 이벤트(`kind=job`)일 때만. 서로 의존이 없어 동시에 호출 |
 | writer | event-id, 초안 종류, 반영할 요건과 근거(FitReport에서) | 지원·회신하기로 했을 때만 |
 
 메일 이벤트(`mail_*`)는 jd-analyst·strategist 없이 바로 writer(회신 초안) 또는 종료.

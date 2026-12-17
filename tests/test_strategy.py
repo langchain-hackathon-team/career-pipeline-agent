@@ -227,3 +227,71 @@ def test_skills_are_filled_and_tables_single():
     for name in ("cooldown-rules", "hiring-timeline"):
         text = (root / name / "SKILL.md").read_text(encoding="utf-8")
         assert sum(1 for line in text.splitlines() if line.strip().startswith("|") and set(line.strip()) <= set("|-: ")) == 1
+
+
+# ---- 전형 기간: gatekeeper와 같은 값 (CPA-70) ----
+
+def _gate_weeks(**kw):
+    """gate의 check_timeline이 쓴 전형 기간 (사유 문장 '전형 N주'에서)."""
+    import re
+    from rules import checks
+    r = checks.check_timeline(**kw)
+    m = re.search(r"(\d+)\s*주", r.reason)
+    return int(m.group(1)) if m else None
+
+
+def test_new_job_uses_event_process_weeks(pace_ws):
+    content, art = pace_check("2026-12-14", process_weeks=3, company_type="startup")
+    assert content["process_weeks"] == 3 and content["process_weeks_source"] == "event"
+    assert content["pace_verdict"] == "tight"  # 남은 10주 - 3주, 19건 / 7주 = 2.7건 (6주였으면 unrealistic)
+    assert "skills/hiring-timeline/SKILL.md" not in art["evidence"]
+
+
+def test_new_job_without_weeks_uses_company_type_table(pace_ws):
+    content, art = pace_check(TODAY, company_type="unknown")
+    assert content["process_weeks_source"] == "timeline_table"
+    assert "skills/hiring-timeline/SKILL.md" in art["evidence"]
+
+
+def test_existing_job_file_wins_over_task_value(pace_ws):
+    content, _ = pace_check(TODAY, "core-works", "server", process_weeks=1, company_type="large")
+    assert content["process_weeks"] == 4 and content["process_weeks_source"] == "job_file"
+
+
+def test_job_ref_with_slug_in_job_id(pace_ws):
+    content, _ = pace_check(TODAY, "", "core-works/server")
+    assert content["process_weeks"] == 4
+
+
+def test_existing_job_without_weeks_uses_company_row(pace_ws):
+    f = pace_ws / "companies" / "core-works" / "jobs" / "server.md"
+    f.write_text(f.read_text(encoding="utf-8").replace("process_weeks: 4\n", ""), encoding="utf-8")
+    content, art = pace_check(TODAY, "core-works", "server", process_weeks=2)
+    assert content["process_weeks_source"] == "timeline_table" and content["process_weeks"] != 2
+    assert "companies/core-works/company.md" in art["evidence"]
+
+
+@pytest.mark.parametrize("args", [
+    {"job_id": "server", "company_slug": "nope"},
+    {"job_id": "ghost", "company_slug": "core-works"},
+    {"process_weeks": -1},
+])
+def test_bad_timeline_input_is_error(pace_ws, args):
+    content, art = pace_check(TODAY, **args)
+    assert "error" in content and art is None
+
+
+@pytest.mark.parametrize("pace_kw, gate_kw", [
+    ({"process_weeks": 3, "company_type": "startup"}, {"job_id": "", "deadline": "2026-12-20", "process_weeks": 3, "company_type": "startup"}),
+    ({"company_type": "large"}, {"job_id": "", "deadline": "2026-12-20", "process_weeks": None, "company_type": "large"}),
+    ({"company_slug": "core-works", "job_id": "server", "process_weeks": 9}, {"job_id": "core-works/server"}),
+])
+def test_same_weeks_as_gatekeeper(pace_ws, pace_kw, gate_kw):
+    content, _ = pace_check(TODAY, **pace_kw)
+    assert content["process_weeks"] == _gate_weeks(today=TODAY, **gate_kw)
+
+
+def test_tool_schema_has_timeline_args():
+    from agent.subagents.tools import make_tools
+    args = make_tools()["compute_pace_tool"].args
+    assert {"process_weeks", "company_type"} <= set(args)
