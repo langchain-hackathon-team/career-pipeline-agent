@@ -48,7 +48,8 @@ def _jsonl(p: Path) -> list[dict]:
 
 def run_one(scenario_dir: Path, out: Path, **kw: Any) -> dict:
     expected = json.loads((scenario_dir / "expected.json").read_text(encoding="utf-8"))
-    with tempfile.TemporaryDirectory(prefix=f"cpa8-{scenario_dir.name}-") as tmp:
+    # Windows: sqlite checkpointer 파일이 아직 열려 있으면 임시 폴더 삭제가 PermissionError로 실패해 실행 전체가 멈춘다 → 정리 오류는 무시
+    with tempfile.TemporaryDirectory(prefix=f"cpa8-{scenario_dir.name}-", ignore_cleanup_errors=True) as tmp:
         ws = prepare(scenario_dir, Path(tmp))
         t0 = time.monotonic()
         error = None

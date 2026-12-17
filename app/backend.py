@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -145,12 +145,29 @@ class LocalBackend:
 
     def arrive(self, mail_id: str) -> dict:
         """데모 메일 하나를 inbox 에 넣고(메일 워커 흉내) 에이전트를 돌린다."""
+        self.save(mail_id)
+        return self.judge(mail_id)
+
+    def save(self, mail_id: str) -> str:
         m = _MAIL[mail_id]
-        self.s.save_event(mail_id, m["meta"], m["body"], workspace=self.ws)
-        return self._traced(mail_id, self.s.start_event(mail_id, today=self.today, **self.kw))
+        return self.s.save_event(mail_id, m["meta"], m["body"], workspace=self.ws)
+
+    def judge(self, event_id: str) -> dict:
+        """inbox 에 있는 메일을 에이전트에 넣는다(처음 판단이든, 중간에 멈춘 판단을 다시 하든)."""
+        return self._traced(event_id, self.s.start_event(event_id, today=self.today, **self.kw))
+
+    def undecided(self) -> list[str]:
+        """inbox 에 들어왔는데 판단 기록도 승인 대기도 없는 메일(판단이 중간에 멈춘 것)."""
+        done = {event_id_of(r) for r in self.decisions()} | {p["event_id"] for p in self.pending()}
+        return [e for e in self._events() if e not in done]
 
     def pending(self) -> list[dict]:
-        return self.s.list_pending(self.ws)
+        out = self.s.list_pending(self.ws)
+        for p in out:
+            for a in p.get("approvals", []):
+                if a.get("name") == "add_calendar_event" and (a.get("args") or {}).get("replaces_date"):
+                    a["replaces"] = replaced_text(self.ws, a["args"])
+        return out
 
     def resume(self, event_id: str, decisions: dict[int, dict]) -> dict:
         return self._traced(event_id, self.s.resume_event(event_id, decisions, **self.kw))
@@ -159,9 +176,12 @@ class LocalBackend:
         """실행이 멈추거나 끝날 때마다 실행 기록을 남긴다(CPA-26). 승인 대기 중에도 그때까지의 계획·근거가 보인다."""
         from agent.replay import record_trace
 
-        record_trace(event_id, res, workspace=self.ws,
-                     agent_factory=self.kw.get("agent_factory", self.s.default_agent_factory),
-                     checkpointer=self.kw.get("checkpointer"))
+        try:
+            record_trace(event_id, res, workspace=self.ws,
+                         agent_factory=self.kw.get("agent_factory", self.s.default_agent_factory),
+                         checkpointer=self.kw.get("checkpointer"))
+        except Exception:  # noqa: BLE001 — 기록 실패로 판단·승인 흐름을 멈추지 않는다
+            pass
         return res
 
     def run_trace(self, event_id: str) -> str | None:
@@ -184,6 +204,60 @@ class LocalBackend:
 ACTION_LABEL = {"send_reply": "회신 보내기", "add_calendar_event": "캘린더에 일정 넣기",
                 "submit_application": "지원서 제출", "propose_goal_change": "목표 직무 넓히기 제안"}
 REJECT_REASONS = ["지금은 하지 않을래요", "일정이 맞지 않아요", "초안이 마음에 안 들어요", "기타"]
+
+
+ARG_LABEL = {"to": "받는 사람", "draft_path": "초안", "date": "날짜", "start": "시작", "end": "끝", "kind": "종류",
+             "company": "회사", "title": "제목", "posting_path": "공고", "role": "직무", "proposal": "제안",
+             "replaces_date": "바꾸기 전 날짜"}
+
+
+def approval_text(a: dict) -> str:
+    """승인 요청 한 줄 설명. LangGraph 기본 문구(영어 'Tool execution requires approval …')는 숨기고 인자로 한국어 문장을 만든다."""
+    desc = (a.get("description") or "").strip()
+    if desc and not desc.startswith("Tool execution requires approval"):
+        return desc
+    g = a.get("args") or {}
+    name = a.get("name")
+    if name == "send_reply":
+        return f"{g.get('to', '상대')}에게 회신을 보내요" + (f" (초안 {Path(g['draft_path']).name})" if g.get("draft_path") else "")
+    if name == "add_calendar_event":
+        when = " ".join(x for x in (g.get("date", ""), "~".join(x for x in (g.get("start", ""), g.get("end", "")) if x)) if x)
+        if g.get("replaces_date"):   # 일정 변경 (executor 가 그날 같은 회사·종류 일정을 지우고 바꾼다)
+            before = a.get("replaces") or f"{g['replaces_date']} 기존 일정"
+            return f"일정 변경: {before} → {when} '{g.get('title', '일정')}'"
+        return f"{when} '{g.get('title', '일정')}'을 캘린더에 넣어요".strip()
+    if name == "submit_application":
+        return f"{g.get('company', '')} 지원서를 제출해요".strip()
+    if name == "propose_goal_change":
+        return "목표 직무를 넓히자고 제안해요"
+    return ACTION_LABEL.get(name, name or "")
+
+
+def replaced_text(workspace: Path, args: dict) -> str:
+    """replaces_date 가 가리키는 기존 일정(같은 날·회사·종류)을 '12-18 14:00~15:00 제목'으로. 못 찾으면 ""."""
+    from wsformat.load import load_week
+    try:
+        d = date.fromisoformat(str(args.get("replaces_date"))[:10])
+        week = load_week(Path(workspace), d - timedelta(days=d.weekday()))
+    except (ValueError, TypeError, OSError):
+        return ""
+    for i in (week.items if week else []):
+        if i.date == d and i.company == args.get("company") and i.kind == args.get("kind"):
+            span = "~".join(x for x in (i.start, i.end) if x)
+            return " ".join(x for x in (d.isoformat(), span, i.title) if x)
+    return ""
+
+
+def badge_of(row: dict, badges: dict[str, str]) -> str:
+    """처리 실패(재생이 남긴 by=gate, INSUFFICIENT_EVIDENCE DEFER)는 보통 보류와 구분해 보여 준다."""
+    if row.get("by") == "gate" and row.get("rule") == "INSUFFICIENT_EVIDENCE":
+        return "⚠️ 처리 실패, 내일 다시 시도"
+    return badges.get(row.get("decision"), row.get("decision") or "")
+
+
+def args_line(a: dict) -> str:
+    """인자를 한국어 이름으로 한 줄에."""
+    return " · ".join(f"{ARG_LABEL.get(k, k)}: {v}" for k, v in (a.get("args") or {}).items())
 
 
 def event_id_of(row: dict) -> str:

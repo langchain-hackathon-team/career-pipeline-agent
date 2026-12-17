@@ -23,6 +23,8 @@ from typing import Any, Callable
 
 import yaml
 
+from rules import workspace as rules_ws
+from rules.checks import check_duplicate, read_event
 from wsformat.load import FormatError, read_frontmatter
 from wsformat.schema import InboxEvent
 
@@ -171,13 +173,25 @@ def _head(pend: dict, kind: str) -> dict:
             "thread_id": pend["thread_id"], "trace_id": pend.get("trace_id")}
 
 
-def _log_decision(workspace: Path, pend: dict, decision: dict | None) -> None:
+def _log_decision(workspace: Path, pend: dict, decision: dict | None, by: str = "agent") -> None:
     keys = ("decision", "rule", "reason", "summary", "evidence", "draft_paths", "revisit_at")
     body = {k: (decision or {}).get(k) for k in keys}
     body["evidence"] = body["evidence"] or []
     body["draft_paths"] = body["draft_paths"] or []
     body["reason"] = body["reason"] or ""
-    _log(workspace, {**_head(pend, "decision"), **body, "by": "agent"})
+    _log(workspace, {**_head(pend, "decision"), **body, "by": by})
+
+
+def _mark_seen(workspace: Path, rel: str, decision: dict | None) -> None:
+    """끝난 ACT·SILENT 이벤트의 원문 해시를 logs/seen.jsonl 에 남긴다(같은 원문 재수신을 침묵, CPA-42).
+    DEFER 는 다시 볼 일이라 남기지 않는다. 형식은 재생(replay.archive_event)과 같은 {"hash", "event"}."""
+    if (decision or {}).get("decision") not in ("ACT", "SILENT"):
+        return
+    _, body, _ = read_event(rel, workspace)   # check_duplicate 와 같은 본문·해시
+    p = Path(workspace) / "logs" / "seen.jsonl"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"hash": rules_ws.body_hash(body), "event": rel}, ensure_ascii=False) + "\n")
 
 
 def _log_approvals(workspace: Path, pend: dict, reqs: list[dict], human: list[dict], results: list[dict]) -> None:
@@ -201,6 +215,7 @@ def _step(workspace: Path, agent, cfg: dict, pend: dict, state: dict) -> dict:
         return _result("waiting_approval", pend, state, approvals)
     pp.unlink(missing_ok=True)
     _log_decision(workspace, pend, _decision(state))
+    _mark_seen(workspace, pend["event"], _decision(state))
     return _result("done", pend, state, [])
 
 
@@ -226,6 +241,9 @@ def _start(event_id: str, workspace: Path, agent_factory: AgentFactory, checkpoi
     InboxEvent(**read_frontmatter(path)[0])  # 형식이 틀리면 ValueError
     if pending_path(workspace, event_id).exists():
         raise RuntimeError(f"이미 승인 대기 중: {event_id}")
+    dup = _duplicate_gate(event_id, rel, Path(workspace))
+    if dup is not None:
+        return dup
     run_id = uuid.uuid4()   # 첫 invoke의 루트 run id = LangSmith trace id (CPA-4 trace_id)
     pend = {"event": rel, "event_id": event_id, "thread_id": f"{event_id}-{uuid.uuid4().hex[:8]}", "history": [],
             "trace_id": str(run_id) if _tracing_on() else None, "today": today.isoformat()}
@@ -235,6 +253,21 @@ def _start(event_id: str, workspace: Path, agent_factory: AgentFactory, checkpoi
     msg = template.format(path=f"/{rel}", today=today.isoformat())
     state = agent.invoke({"messages": [{"role": "user", "content": msg}]}, {**cfg, "run_id": run_id})
     return _step(Path(workspace), agent, cfg, pend, state)
+
+
+def _duplicate_gate(event_id: str, rel: str, workspace: Path) -> dict | None:
+    """같은 원문을 이미 처리했으면(check_duplicate, rule=DUPLICATE) 에이전트를 부르지 않고 SILENT 로 끝낸다(by=gate).
+    재생(replay._duplicate)과 같은 판정. 화면은 이벤트를 inbox 에 두고 타임라인에 보여 준다."""
+    g = check_duplicate(rel, workspace=workspace)
+    if not (g.blocked and g.rule == "DUPLICATE"):
+        return None
+    pend = {"event": rel, "event_id": event_id, "thread_id": f"{event_id}-gate-{uuid.uuid4().hex[:8]}",
+            "history": [], "trace_id": None}
+    decision = {"decision": "SILENT", "rule": "DUPLICATE", "reason": g.reason,
+                "summary": "같은 원문을 이미 처리해 에이전트를 부르지 않음",
+                "evidence": [{"path": p, "excerpt": g.reason} for p in g.evidence.split(", ") if p]}
+    _log_decision(workspace, pend, decision, by="gate")
+    return {**_result("done", pend, None, []), "decision": decision}
 
 
 def _to_hitl(d: dict, req: dict) -> dict:

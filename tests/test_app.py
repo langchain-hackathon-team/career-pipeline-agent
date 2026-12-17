@@ -126,6 +126,27 @@ def test_local_backend_same_shape(local):
     assert "서류 전형" in local.body("demo-e07")
 
 
+def test_local_backend_retries_stuck_mail(local):
+    """판단 중에 창이 닫혀 멈춘 메일(inbox 에만 있음)은 undecided 로 보이고, judge 로 다시 판단된다."""
+    local.save("demo-e10")
+    assert local.undecided() == ["demo-e10"] and "demo-e10" not in {m["id"] for m in local.mails_left()}
+    assert local.judge("demo-e10")["decision"]["decision"] == "SILENT"
+    assert local.undecided() == []
+
+
+def test_approval_text_hides_langgraph_default():
+    raw = "Tool execution requires approval\n\nTool: send_reply\nArgs: {...}"
+    a = {"name": "send_reply", "args": {"to": "recruit@core-works.example", "draft_path": "/drafts/demo-e07/reply.md"},
+         "description": raw}
+    assert B.approval_text(a) == "recruit@core-works.example에게 회신을 보내요 (초안 reply.md)"
+    c = {"name": "add_calendar_event", "description": raw,
+         "args": {"date": "2026-12-18", "start": "14:00", "end": "15:00", "title": "코어웍스 1차 면접"}}
+    assert B.approval_text(c) == "2026-12-18 14:00~15:00 '코어웍스 1차 면접'을 캘린더에 넣어요"
+    assert B.approval_text({"name": "send_reply", "description": "직접 쓴 설명"}) == "직접 쓴 설명"
+    assert B.args_line(c).startswith("날짜: 2026-12-18 · 시작: 14:00")
+    assert "Tool execution" not in B.approval_text({"name": "x_tool", "args": {}, "description": raw})
+
+
 # ---------- 화면이 뜨는지 (Streamlit AppTest, 데모 모드) ----------
 
 def test_streamlit_demo_renders_and_flows():
@@ -139,6 +160,23 @@ def test_streamlit_demo_renders_and_flows():
     assert any("침묵 기록 (6)" in t.label for t in at.tabs)
     next(b for b in at.button if b.label == "승인").click().run()
     assert not at.exception and any("승인 대기 (2)" in t.label for t in at.tabs)
+
+
+def test_calendar_change_card_and_failed_badge(tmp_path):
+    # 일정 변경(replaces_date): 그날 같은 회사·종류의 기존 일정 → 새 일정
+    ws = tmp_path / "workspace"
+    shutil.copytree(ROOT / "workspace", ws)
+    args = {"date": "2026-12-17", "start": "16:00", "end": "17:00", "kind": "interview", "company": "nuri-lab",
+            "title": "누리랩 1차 면접", "replaces_date": "2026-12-17"}
+    before = B.replaced_text(ws, args)
+    assert before.startswith("2026-12-17") and "누리랩 1차 면접" in before
+    text = B.approval_text({"name": "add_calendar_event", "args": args, "replaces": before})
+    assert text.startswith("일정 변경: 2026-12-17") and "→ 2026-12-17 16:00~17:00" in text
+    assert B.replaced_text(ws, {**args, "replaces_date": "2026-12-19"}) == ""
+    # 재생이 남긴 처리 실패 줄은 보통 보류와 다르게
+    badges = {"DEFER": "🟡 보류"}
+    assert B.badge_of({"decision": "DEFER", "rule": "INSUFFICIENT_EVIDENCE", "by": "gate"}, badges).startswith("⚠️")
+    assert B.badge_of({"decision": "DEFER", "rule": "CAPACITY", "by": "gate"}, badges) == "🟡 보류"
 
 
 # ---------- 실행 기록 패널 (CPA-26) ----------
