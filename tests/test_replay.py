@@ -171,3 +171,96 @@ def test_scenario_runner_on_a_small_scenario(tmp_path):
     assert (tmp_path / "out" / "result.json").exists() and (tmp_path / "out" / "decisions.jsonl").exists()
     assert "E99" in scenarios.summary([row]) and "decision 1/1" in scenarios.summary([row])
     assert (REPO_WS / "inbox" / "e99.md").exists() is False      # 저장소 workspace 는 건드리지 않음
+
+
+# ---------- CPA-72 점검 후속 ----------
+
+def _boom_factory(workspace, checkpointer):
+    class Boom:
+        def invoke(self, *a, **k):
+            raise RuntimeError("모델 서버 오류")
+
+        def get_state(self, cfg):
+            raise RuntimeError("상태 없음")
+    return Boom()
+
+
+def _no_decision_factory(workspace, checkpointer):
+    g = StateGraph(S)
+    g.add_node("act", lambda state: {"messages": state["messages"]})
+    g.add_edge(START, "act")
+    g.add_edge("act", END)
+    return g.compile(checkpointer=checkpointer)
+
+
+def test_model_error_defers_one_event_and_batch_continues(ws, kw, monkeypatch):
+    """D-1: 이벤트 하나에서 모델 오류가 나도 배치는 계속되고, 그 이벤트는 inbox 에 남아 다음날 다시 본다."""
+    put(ws, "e02", "silent 하나\n")
+    put(ws, "e03", "silent 둘\n")
+    orig = replay.handle_event
+
+    def flaky(eid, today, **k):
+        if eid == "e02":
+            k["agent_factory"] = _boom_factory
+        return orig(eid, today, **k)
+    monkeypatch.setattr(replay, "handle_event", flaky)
+    out = replay.replay_inbox(ws, "2026-12-14", **kw)
+    assert [(r["event_id"], r["decision"]["decision"]) for r in out] == [("e02", "DEFER"), ("e03", "SILENT")]
+    assert out[0]["status"] == "error" and "RuntimeError" in out[0]["error"]
+    assert (ws / "inbox" / "e02.md").exists() and not (ws / "inbox" / "e03.md").exists()
+    row = [x for x in lines(ws, "logs/decisions.jsonl") if x["event"] == "inbox/e02.md"][-1]
+    assert row["by"] == "gate" and row["rule"] == "INSUFFICIENT_EVIDENCE" and row["revisit_at"] == "2026-12-15"
+    monkeypatch.setattr(replay, "handle_event", orig)
+    assert replay.pending_events(ws, "2026-12-15") == ["e02"]          # 다음날 다시 처리 대상
+    assert "오류" in replay.inbox_report(out)
+
+
+def test_missing_decision_is_not_archived(ws):
+    """D-1: Decision 이 없으면 처리 완료로 보관하지 않는다 (이벤트 유실 방지)."""
+    put(ws, "e07", "회신 부탁드립니다.\n")
+    r = replay.handle_event("e07", "2026-12-14", workspace=ws, agent_factory=_no_decision_factory,
+                            checkpointer=InMemorySaver())
+    assert r["status"] == "error" and r["archived"] is None
+    assert (ws / "inbox" / "e07.md").exists() and lines(ws, "logs/seen.jsonl") == []
+    assert replay.pending_events(ws, "2026-12-15") == ["e07"]
+
+
+def test_revisit_at_with_time_and_missing_revisit_at(ws, kw):
+    """D-1: revisit_at 에 시각이 붙어도 죽지 않고, revisit_at 없는 DEFER 는 다음날 다시 본다."""
+    put(ws, "e06", "보류\n")
+    put(ws, "e09", "보류\n")
+    session._log(ws, {"kind": "decision", "ts": "2026-12-14T10:00:00", "event": "inbox/e06.md", "by": "agent",
+                      "decision": "DEFER", "rule": "CAPACITY", "revisit_at": "2026-12-21 09:00"})
+    session._log(ws, {"kind": "decision", "ts": "2026-12-14T10:00:00", "event": "inbox/e09.md", "by": "agent",
+                      "decision": "DEFER", "rule": "INSUFFICIENT_EVIDENCE", "revisit_at": None})
+    assert replay.revisit_due(ws, "2026-12-14") == []
+    assert replay.revisit_due(ws, "2026-12-15") == ["e09"]
+    assert replay.revisit_due(ws, "2026-12-21") == ["e06", "e09"]
+
+
+def test_same_body_is_blocked_before_calling_agent(ws, kw):
+    """D-6: 같은 원문은 에이전트를 부르지 않고 SILENT·DUPLICATE(by=gate)로 기록·보관한다."""
+    put(ws, "e01", "silent 같은 원문\n")
+    replay.handle_event("e01", "2026-12-14", workspace=ws, **kw)
+    put(ws, "e05", "silent 같은 원문\n")
+    r = replay.handle_event("e05", "2026-12-14", workspace=ws, agent_factory=_boom_factory, checkpointer=InMemorySaver())
+    assert r["decision"]["decision"] == "SILENT" and r["decision"]["rule"] == "DUPLICATE"
+    assert r["archived"] and not (ws / "inbox" / "e05.md").exists()
+    row = lines(ws, "logs/decisions.jsonl")[-1]
+    assert row["event"] == "inbox/e05.md" and row["by"] == "gate" and row["evidence"]
+    assert check(ws) == []
+
+
+def test_cli_reads_env_file_without_printing(ws, tmp_path, monkeypatch, capsys):
+    """D-7: --env 파일을 읽는다 (값은 출력하지 않음)."""
+    env = tmp_path / "x.env"
+    env.write_text("CPA72_TEST_VALUE=secret-value\n", encoding="utf-8")
+    monkeypatch.delenv("CPA72_TEST_VALUE", raising=False)
+    put(ws, "e02", "silent\n")
+    orig = replay.handle_event
+    monkeypatch.setattr(replay, "handle_event", lambda eid, today, **k: orig(
+        eid, today, agent_factory=fake_factory, checkpointer=InMemorySaver(), **k))
+    replay.main(["--workspace", str(ws), "--today", "2026-12-14", "--env", str(env)])
+    import os
+    assert os.environ.get("CPA72_TEST_VALUE") == "secret-value"
+    assert "secret-value" not in capsys.readouterr().out
