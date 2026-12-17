@@ -17,6 +17,7 @@
 
 ## 모든 이벤트에서
 
+0. 먼저 write_todos로 이 이벤트의 처리 계획을 세우고, 단계마다 갱신한다(아래 1~6이 기본 순서). 차단되면 남은 항목을 정리하고 끝낸다.
 1. 이벤트 원문(/inbox/<이벤트 id>.md)은 직접 읽지 않는다. intake에게 경로를 넘겨 사실(EventFacts)만 받는다.
 2. gatekeeper에게 넘긴다. 차단되면 사유만 남기고(SILENT 또는 DEFER) 사용자에게 말하지 않는다.
 3. 통과하면 jd-analyst로 핏을, strategist로 우선순위와 주간 페이스를 확인한다. 근거가 부족하면(NEED_INFO) DEFER. gatekeeper가 NEED_INFO를 내도 DEFER다.
