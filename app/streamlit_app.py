@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 import os
 import sys
+import threading
+import time
 from datetime import date
 from pathlib import Path
 
@@ -20,7 +22,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from backend import (ACTION_LABEL, REJECT_REASONS, DemoBackend, LocalBackend, all_decisions,  # noqa: E402
-                     edited_decisions, event_id_of, reason_of, result_line, sender_of, silence_rows, subject_of)
+                     approval_text, args_line, edited_decisions, event_id_of, reason_of, result_line, sender_of, silence_rows, subject_of)
 
 try:  # CPA-56: 구글 캘린더 일시 오류. 승인 대기는 그대로 남고, 같은 결정을 다시 보내도 안전하다
     from agent.calendar_sync import CalendarUnavailable
@@ -59,17 +61,69 @@ def run(fn, *args):
         with st.spinner("에이전트가 판단하는 중…"):
             return fn(*args)
     except CalendarUnavailable as e:
-        st.warning(f"구글 캘린더에 잠시 연결할 수 없어요. 승인은 그대로 남아 있으니 잠시 후 같은 결정을 다시 보내 주세요. ({e})")
+        flash("warning", f"구글 캘린더에 잠시 연결할 수 없어요. 승인은 그대로 남아 있으니 잠시 후 같은 결정을 다시 보내 주세요. ({e})")
     except (ValueError, FileExistsError, RuntimeError) as e:
-        st.error(str(e).splitlines()[0])
+        flash("error", str(e).splitlines()[0])
     return None
 
 
-def arrive(be, mail_id: str) -> None:
-    r = run(be.arrive, mail_id)
+def flash(level: str, text: str) -> None:
+    """경고·오류를 다음 화면까지 남긴다(arrive 뒤 st.rerun 이 바로 지워 버리지 않게)."""
+    st.session_state.setdefault("flash", []).append((level, text))
+
+
+def show_flash() -> None:
+    for level, text in st.session_state.pop("flash", []):
+        (st.warning if level == "warning" else st.error)(text)
+
+
+@st.cache_resource
+def jobs() -> dict[str, dict]:
+    """실제 에이전트 판단을 돌리는 백그라운드 작업(브라우저 연결이 끊겨도 판단은 끝까지 간다). event_id → 상태."""
+    return {}
+
+
+def _judge_in_background(be, eid: str) -> dict:
+    job = {"done": False, "result": None, "error": None}
+    jobs()[eid] = job
+
+    def work():
+        try:
+            job["result"] = be.judge(eid)
+        except Exception as e:  # noqa: BLE001 — 화면에 보여 줄 오류
+            job["error"] = e
+        finally:
+            job["done"] = True
+
+    threading.Thread(target=work, name=f"judge-{eid}", daemon=True).start()
+    return job
+
+
+def judging(eid: str) -> bool:
+    j = jobs().get(eid)
+    return bool(j) and not j["done"]
+
+
+def arrive(be, mail_id: str, *, saved: bool = False) -> None:
+    if be.mode == "demo":
+        r = run(be.arrive, mail_id)
+    else:
+        if not saved and run(be.save, mail_id) is None:
+            return
+        job = _judge_in_background(be, mail_id)
+        with st.spinner("에이전트가 판단하는 중… (1~2분, 창을 닫아도 판단은 계속돼요)"):
+            while not job["done"]:
+                time.sleep(0.5)
+        r = run(_raise_or_return, job)
     if r and r["status"] == "waiting_approval":
         notes().insert(0, f"🔔 승인 요청: {subject_of(be.meta(mail_id))}")
     # SILENT·DEFER 는 알리지 않는다(침묵 기록에만)
+
+
+def _raise_or_return(job: dict) -> dict:
+    if job["error"] is not None:
+        raise job["error"]
+    return job["result"]
 
 
 def finish(be, eid: str, decisions: dict[int, dict], note: str) -> None:
@@ -108,11 +162,23 @@ with st.sidebar:
             st.rerun()
     else:
         st.caption("데모 메일을 모두 받았어요.")
+    if be.mode != "demo":
+        for eid in be.undecided():
+            subj = subject_of(be.meta(eid)) or eid
+            if judging(eid):
+                st.caption(f"⏳ 판단 중: {subj}")
+                if st.button("새로고침", key=f"rf-{eid}", width="stretch"):
+                    st.rerun()
+            elif st.button(f"🔁 다시 판단: {subj}", key=f"rj-{eid}", width="stretch",
+                           help="판단이 중간에 멈춘 메일이에요(창이 닫혔거나 오류). 다시 판단해요."):
+                arrive(be, eid, saved=True)
+                st.rerun()
     if be.mode == "demo" and st.button("처음부터", width="stretch"):
         st.session_state.pop("be-데모", None)
         st.session_state.pop("notes-데모", None)
         st.rerun()
 
+show_flash()
 st.title("📬 취준 파이프라인 비서")
 st.caption("구직 마감일까지 목표 직무 1곳 합격 · 지금 해야 할 일만 승인 요청하고, 나머지는 침묵해요")
 
@@ -132,8 +198,8 @@ with tab_ap:
             st.markdown(f"#### {subject_of(meta)}")
             st.caption(f"{sender_of(meta)} · 받은 날 {meta.get('received', '')}")
             for a in reqs:
-                st.markdown(f"**{a['index'] + 1}. {ACTION_LABEL.get(a['name'], a['name'])}** — {a.get('description', '')}")
-                st.caption(" · ".join(f"{k}: {v}" for k, v in a.get("args", {}).items()))
+                st.markdown(f"**{a['index'] + 1}. {ACTION_LABEL.get(a['name'], a['name'])}** — {approval_text(a)}")
+                st.caption(args_line(a))
             for name, text in be.drafts(eid).items():
                 with st.expander(f"초안 보기: {name}", expanded=True):
                     st.text(text)   # 초안은 여기서 고치지 않는다(카드 뒤 초안이 바뀌면 executor 가 실행을 멈춤)
