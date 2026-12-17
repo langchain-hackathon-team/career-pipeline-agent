@@ -65,6 +65,16 @@ def run(fn, *args):
     return None
 
 
+def show_trace(be, eid: str, expanded: bool = False) -> None:
+    """에이전트가 이 판단에 이른 과정 (CPA-26): Deep Agents 계획(write_todos)·서브에이전트·읽은 파일·승인."""
+    text = be.run_trace(eid)
+    if text:
+        with st.expander("🧭 에이전트가 한 일 (계획 · 서브에이전트 · 근거)", expanded=expanded):
+            body = text.split("\n", 1)[1] if text.startswith("# ") else text
+            # 카드 안이라 제목을 작게, 진행 중 항목([~])은 체크박스가 아니라 표시로
+            st.markdown(body.replace("\n## ", "\n##### ").replace("- [~] ", "- ⏳ "))
+
+
 def arrive(be, mail_id: str) -> None:
     r = run(be.arrive, mail_id)
     if r and r["status"] == "waiting_approval":
@@ -137,6 +147,7 @@ with tab_ap:
             for name, text in be.drafts(eid).items():
                 with st.expander(f"초안 보기: {name}", expanded=True):
                     st.text(text)   # 초안은 여기서 고치지 않는다(카드 뒤 초안이 바뀌면 executor 가 실행을 멈춤)
+            show_trace(be, eid)
             c1, c2, c3 = st.columns(3)
             if c1.button("승인", key=f"ok-{eid}", type="primary", width="stretch"):
                 finish(be, eid, all_decisions(reqs, "approve"), "✅ 승인")
@@ -169,6 +180,7 @@ with tab_tl:
         if r["kind"] == "decision":
             rule = r.get("rule") or ""
             st.markdown(f"`{ts}` {BADGE.get(r.get('decision'), r.get('decision'))} **{rule}** · {subj}  \n{reason_of(r)}")
+            show_trace(be, eid)
         else:
             st.markdown(f"`{ts}` {result_line(r, be.outbox(eid))}")
 
@@ -184,6 +196,7 @@ with tab_si:
             st.write(reason_of(r) + extra)
             for ev in r.get("evidence") or []:
                 st.caption(f"근거 `{ev.get('path', '')}` — “{ev.get('excerpt', '')}”")
+            show_trace(be, event_id_of(r))
 
 # ---------------- 받은 메일 ----------------
 with tab_in:

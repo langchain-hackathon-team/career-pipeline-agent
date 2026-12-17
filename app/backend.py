@@ -9,6 +9,9 @@
   "decision": {decision, rule, reason, summary, evidence, revisit_at} | None}
 - pending() → [{"event_id", "event", "approvals", ...}]
 - decisions(kind) → logs/decisions.jsonl 줄 (kind=decision | approval, CPA-4)
+- run_trace(event_id) → 실행 기록 마크다운 (CPA-26). 에이전트가 어떤 계획을 세우고 어떤 서브에이전트·파일을 거쳐
+  판단했는지(agent.trace, CPA-64). 데모는 app/demo/runs/<id>.md(실제 모델로 돌린 기록), 실제 에이전트는
+  logs/runs/<event-id>.md. 없으면 None
 """
 from __future__ import annotations
 
@@ -19,6 +22,11 @@ from typing import Any
 
 DEMO_MAILS: list[dict] = json.loads((Path(__file__).parent / "demo" / "mails.json").read_text(encoding="utf-8"))
 _MAIL = {m["id"]: m for m in DEMO_MAILS}
+DEMO_RUNS = Path(__file__).parent / "demo" / "runs"
+
+
+def _read(path: Path) -> str | None:
+    return path.read_text(encoding="utf-8") if path.is_file() else None
 
 
 def subject_of(meta: dict) -> str:
@@ -86,6 +94,9 @@ class DemoBackend:
     def outbox(self, event_id: str) -> list[dict]:
         return [o for o in self._outbox if o["event_id"] == event_id]
 
+    def run_trace(self, event_id: str) -> str | None:
+        return _read(DEMO_RUNS / f"{event_id}.md") if event_id in self.events else None
+
     def _head(self, event_id: str, kind: str) -> dict:
         return {"kind": kind, "ts": datetime.now().isoformat(timespec="seconds"), "event": f"inbox/{event_id}.md",
                 "thread_id": f"{event_id}-demo", "trace_id": None}
@@ -136,13 +147,25 @@ class LocalBackend:
         """데모 메일 하나를 inbox 에 넣고(메일 워커 흉내) 에이전트를 돌린다."""
         m = _MAIL[mail_id]
         self.s.save_event(mail_id, m["meta"], m["body"], workspace=self.ws)
-        return self.s.start_event(mail_id, today=self.today, **self.kw)
+        return self._traced(mail_id, self.s.start_event(mail_id, today=self.today, **self.kw))
 
     def pending(self) -> list[dict]:
         return self.s.list_pending(self.ws)
 
     def resume(self, event_id: str, decisions: dict[int, dict]) -> dict:
-        return self.s.resume_event(event_id, decisions, **self.kw)
+        return self._traced(event_id, self.s.resume_event(event_id, decisions, **self.kw))
+
+    def _traced(self, event_id: str, res: dict) -> dict:
+        """실행이 멈추거나 끝날 때마다 실행 기록을 남긴다(CPA-26). 승인 대기 중에도 그때까지의 계획·근거가 보인다."""
+        from agent.replay import record_trace
+
+        record_trace(event_id, res, workspace=self.ws,
+                     agent_factory=self.kw.get("agent_factory", self.s.default_agent_factory),
+                     checkpointer=self.kw.get("checkpointer"))
+        return res
+
+    def run_trace(self, event_id: str) -> str | None:
+        return _read(self.ws / "logs" / "runs" / f"{event_id}.md")
 
     def decisions(self, kind: str | None = None) -> list[dict]:
         return self.s.read_decisions(self.ws, kind=kind)

@@ -139,3 +139,36 @@ def test_streamlit_demo_renders_and_flows():
     assert any("침묵 기록 (6)" in t.label for t in at.tabs)
     next(b for b in at.button if b.label == "승인").click().run()
     assert not at.exception and any("승인 대기 (2)" in t.label for t in at.tabs)
+
+
+# ---------- 실행 기록 패널 (CPA-26) ----------
+
+def test_demo_run_trace_for_every_demo_mail():
+    """데모 메일마다 실제 모델로 돌린 실행 기록이 있고, 도착한 메일만 보여 준다."""
+    be = B.DemoBackend()
+    assert be.run_trace("demo-e07") is None
+    for m in B.DEMO_MAILS:
+        be.arrive(m["id"])
+        text = be.run_trace(m["id"])
+        assert text and "플래닝 (write_todos)" in text and "서브에이전트" in text, m["id"]
+
+
+def test_local_backend_writes_trace_while_waiting_and_after(local):
+    local.arrive("demo-e07")
+    waiting = local.run_trace("demo-e07")
+    assert waiting and "# 실행 기록: demo-e07" in waiting and "## Decision" not in waiting
+    p = local.pending()[0]
+    local.resume("demo-e07", B.all_decisions(p["approvals"], "approve"))
+    done = local.run_trace("demo-e07")
+    assert "## Decision" in done and "ACT · FIT" in done
+    assert (local.ws / "logs" / "runs" / "demo-e07.json").is_file()
+    assert local.run_trace("demo-e99") is None
+
+
+def test_streamlit_shows_trace_panel():
+    from streamlit.testing.v1 import AppTest
+
+    at = AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30).run()
+    next(b for b in at.button if b.label == "남은 메일 전부 도착").click().run()
+    assert not at.exception
+    assert any(e.label.startswith("🧭 에이전트가 한 일") for e in at.expander)
