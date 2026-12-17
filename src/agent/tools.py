@@ -18,7 +18,8 @@ def send_reply(to: str, draft_path: str) -> str:
 
 @tool("add_calendar_event", description=prompts.ADD_CALENDAR_EVENT)
 def add_calendar_event(date: str, kind: str, company: str, title: str,
-                       start: str | None = None, end: str | None = None, end_date: str | None = None) -> str:
+                       start: str | None = None, end: str | None = None, end_date: str | None = None,
+                       replaces_date: str | None = None) -> str:
     return prompts.ACTION_DONE.format(name="add_calendar_event")
 
 

@@ -57,6 +57,7 @@ def run_one(scenario_dir: Path, out: Path, **kw: Any) -> dict:
             results = replay.replay_inbox(ws, expected["today"], decide=decider(expected), **kw)
         except Exception as e:  # 한 시나리오 실패가 전체를 멈추지 않게 기록만
             results, error = [], f"{type(e).__name__}: {e}"
+        error = error or next((r["error"] for r in results if r.get("error")), None)   # 재생이 DEFER 로 넘긴 오류 (CPA-72)
         logs = _jsonl(ws / "logs" / "decisions.jsonl")
         actions = _jsonl(ws / "outbox" / "actions.jsonl")
         out.mkdir(parents=True, exist_ok=True)

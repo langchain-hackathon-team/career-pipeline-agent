@@ -10,6 +10,11 @@
   지원 단계를 갱신한다(agent.records). 판단은 하지 않는다: intake 가 뽑은 사실과 Decision 만 옮긴다.
 - DEFER 는 옮기지 않고 해시도 남기지 않는다. revisit_at 이 되면 다시 판단한다(CPA-62 결정 12/16):
   중복 검사에 걸리지 않고, 판단 로그에 같은 event 의 새 줄이 생기며, 재검토는 MAX_REVISITS 번까지.
+  revisit_at 은 앞 10자(YYYY-MM-DD)만 읽고, 없으면 판단한 날 다음날에 다시 본다 (CPA-72 D-1).
+- 같은 원문 사전 차단 (CPA-72 D-6): 에이전트를 부르기 전에 check_duplicate 가 같은 원문(rule=DUPLICATE)을 찾으면
+  SILENT 로 기록(by=gate)하고 보관한다. 이미 지원한 공고 같은 그 밖의 판단은 에이전트(gatekeeper)가 한다.
+- 실패해도 멈추지 않는다 (CPA-72 D-1): 모델 오류나 Decision 없음은 그 이벤트만 DEFER(INSUFFICIENT_EVIDENCE,
+  by=gate, revisit_at=다음날)로 기록하고 inbox 에 남긴다. 다음 이벤트는 계속 처리한다.
 
 판단·검증은 하지 않는다(gatekeeper·executor 몫). 재생은 세션을 부르고 파일을 정리할 뿐이다.
 """
@@ -17,14 +22,16 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
-from datetime import date, datetime
+import uuid
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
 import yaml
 
-from rules.checks import find_company, read_event
+from rules.checks import check_duplicate, find_company, read_event
 from rules.workspace import body_hash
 from wsformat.schema import Mail
 
@@ -61,14 +68,24 @@ def revisit_due(workspace: Path, today: date | str) -> list[str]:
     due = []
     for event, rows in _decision_rows(workspace).items():
         last = rows[-1]
-        if last.get("decision") != "DEFER" or not last.get("revisit_at"):
+        if last.get("decision") != "DEFER":
             continue
         defers = sum(1 for r in rows if r.get("decision") == "DEFER")
-        eid = Path(event).stem
-        if (defers <= MAX_REVISITS and date.fromisoformat(str(last["revisit_at"])) <= t
+        when = _revisit_date(last)
+        if (defers <= MAX_REVISITS and when is not None and when <= t
                 and (Path(workspace) / event).is_file()):
-            due.append(eid)
+            due.append(Path(event).stem)
     return sorted(due)
+
+
+def _revisit_date(row: dict) -> date | None:
+    """재검토 날짜: revisit_at 앞 10자("2026-12-21 09:00" 도 됨). 없거나 틀리면 판단한 날 다음날."""
+    for raw, plus in ((row.get("revisit_at"), 0), (row.get("ts"), 1)):
+        try:
+            return date.fromisoformat(str(raw)[:10]) + timedelta(days=plus)
+        except (TypeError, ValueError):
+            continue
+    return None
 
 
 def pending_events(workspace: Path, today: date | str) -> list[str]:
@@ -82,10 +99,12 @@ def pending_events(workspace: Path, today: date | str) -> list[str]:
 
 # ---------- 끝난 이벤트 정리 ----------
 
-def archive_event(event_id: str, *, workspace: Path, decision: dict | None, facts: dict | None = None) -> str:
+def archive_event(event_id: str, *, workspace: Path, decision: dict | None, facts: dict | None = None,
+                  processed: bool = False) -> str:
     """원문 해시를 seen.jsonl 에 남기고 이벤트를 inbox 밖으로 옮긴다. 옮긴 경로(workspace 기준)를 돌려준다.
 
     facts(intake 의 EventFacts)가 있으면: ACT 로 처리한 새 공고는 jobs/ 에 등록하고, 메일에는 job_id 를 적는다.
+    processed=True 면 회사 폴더에 넣지 않고 logs/processed/ 로만 옮긴다(같은 원문 재수신: 회사 폴더에는 이미 있음).
     """
     ws = Path(workspace)
     facts = facts or {}
@@ -93,9 +112,9 @@ def archive_event(event_id: str, *, workspace: Path, decision: dict | None, fact
     ev, body, _ = read_event(rel, ws)
     h = body_hash(body)
     src = ws / rel
-    company = find_company(ev.company, ws) if ev.kind == "mail" else None
+    company = find_company(ev.company, ws) if ev.kind == "mail" and not processed else None
     job = (records.register_job(event_id, ev, body, h, facts, workspace=ws)
-           if (decision or {}).get("decision") == "ACT" else None)
+           if (decision or {}).get("decision") == "ACT" and not processed else None)
     if job is not None:
         dest, text = job, None
     elif company is not None:
@@ -132,16 +151,27 @@ def handle_event(event_id: str, today: date | str, *, workspace: Path, decide: D
     돌려주는 값: session 결과(status=done, decision, history) + archived(옮긴 경로, DEFER 면 None).
     """
     ws = Path(workspace)
+    dup = _duplicate(event_id, ws)
+    if dup is not None:
+        return dup
     kw = {"workspace": ws, "agent_factory": agent_factory, "checkpointer": checkpointer}
-    res = session.start_event(event_id, today=today, **kw)
-    for _ in range(MAX_ROUNDS):
-        if res["status"] != "waiting_approval":
-            break
-        res = session.resume_event(event_id, decide(res["approvals"]), **kw)
-    else:
-        raise RuntimeError(f"승인 대기가 {MAX_ROUNDS}번 넘게 반복됨: {event_id}")
+    try:
+        res = session.start_event(event_id, today=today, **kw)
+        for _ in range(MAX_ROUNDS):
+            if res["status"] != "waiting_approval":
+                break
+            res = session.resume_event(event_id, decide(res["approvals"]), **kw)
+        else:
+            raise RuntimeError(f"승인 대기가 {MAX_ROUNDS}번 넘게 반복됨")
+    except Exception as e:  # noqa: BLE001 — 한 이벤트의 실패가 배치 전체를 멈추지 않게
+        return _fallback_defer(event_id, today, ws, f"처리 중 오류({type(e).__name__}): {e}"[:300])
     decision = res.get("decision") or {}
-    trace = record_trace(event_id, res, workspace=ws, agent_factory=agent_factory, checkpointer=checkpointer)
+    if not decision.get("decision"):
+        return _fallback_defer(event_id, today, ws, "에이전트가 판단(Decision)을 내지 않았습니다", res)
+    try:
+        trace = record_trace(event_id, res, workspace=ws, agent_factory=agent_factory, checkpointer=checkpointer)
+    except Exception:  # noqa: BLE001 — 실행 기록 실패는 판단 결과에 영향을 주지 않는다
+        trace = None
     facts = trace.facts if trace else None
     res["usage"] = trace.usage.model_dump() if trace else None
     updated = (records.update_application(event_id, facts, decision, _date(today), workspace=ws)
@@ -153,7 +183,43 @@ def handle_event(event_id: str, today: date | str, *, workspace: Path, decide: D
 
 
 def _date(today: date | str) -> date:
-    return today if isinstance(today, date) else date.fromisoformat(str(today))
+    return today if isinstance(today, date) else date.fromisoformat(str(today)[:10])
+
+
+def _gate_row(event_id: str, body: dict) -> dict:
+    rel = session.event_rel(event_id)
+    row = {"kind": "decision", "ts": datetime.now().isoformat(timespec="seconds"), "event": rel,
+           "thread_id": f"{event_id}-gate-{uuid.uuid4().hex[:8]}", "trace_id": None, "by": "gate",
+           "reason": "", "summary": "", "evidence": [], "draft_paths": [], "revisit_at": None, **body}
+    session._log(Path(row.pop("_ws")), row)
+    return row
+
+
+def _done(row: dict, status: str = "done", **extra) -> dict:
+    keys = ("decision", "rule", "reason", "summary", "evidence", "draft_paths", "revisit_at")
+    return {"status": status, "event": row["event"], "event_id": Path(row["event"]).stem, "thread_id": row["thread_id"],
+            "approvals": [], "decision": {k: row.get(k) for k in keys}, "history": [], "usage": None, "updated": None,
+            "archived": None, **extra}
+
+
+def _duplicate(event_id: str, ws: Path) -> dict | None:
+    """같은 원문이면 에이전트를 부르지 않고 SILENT·DUPLICATE 로 끝낸다. 재검토 중인 DEFER 는 원문 해시를 남기지 않아 걸리지 않는다."""
+    g = check_duplicate(session.event_rel(event_id), workspace=ws)
+    if not (g.blocked and g.rule == "DUPLICATE"):
+        return None
+    row = _gate_row(event_id, {"_ws": str(ws), "decision": "SILENT", "rule": "DUPLICATE", "reason": g.reason,
+                               "summary": "같은 원문을 이미 처리해 에이전트를 부르지 않음",
+                               "evidence": [{"path": p, "excerpt": g.reason} for p in g.evidence]})
+    decision = _done(row)["decision"]
+    return _done(row, archived=archive_event(event_id, workspace=ws, decision=decision, processed=True))
+
+
+def _fallback_defer(event_id: str, today: date | str, ws: Path, why: str, res: dict | None = None) -> dict:
+    """실패한 이벤트는 inbox 에 두고 다음날 다시 본다 (DEFER, INSUFFICIENT_EVIDENCE, by=gate)."""
+    nxt = (_date(today) + timedelta(days=1)).isoformat()
+    row = _gate_row(event_id, {"_ws": str(ws), "decision": "DEFER", "rule": "INSUFFICIENT_EVIDENCE",
+                               "reason": "처리하지 못해 내일 다시 볼게요", "summary": why, "revisit_at": nxt})
+    return _done(row, status="error", error=why, history=(res or {}).get("history", []))
 
 
 def record_trace(event_id: str, res: dict, *, workspace: Path, agent_factory: session.AgentFactory,
@@ -180,6 +246,8 @@ def inbox_report(results: list[dict]) -> str:
     for r in results:
         d = r.get("decision") or {}
         extra = f", 갱신 {r['updated']}" if r.get("updated") else ""
+        extra += f", 오류: {r['error']}" if r.get("error") else ""
+        extra += " (같은 원문, 에이전트 호출 없음)" if d.get("rule") == "DUPLICATE" and not r.get("history") and r.get("archived") else ""
         lines.append(f"- {r['event']}: {d.get('decision')} {d.get('rule')} → {r.get('archived') or '보류(inbox 유지)'}{extra}")
     return "\n".join(lines)
 
@@ -187,19 +255,31 @@ def inbox_report(results: list[dict]) -> str:
 def replay_inbox(workspace: Path, today: date | str, *, decide: Decider = approve_all,
                  agent_factory: session.AgentFactory = session.default_agent_factory, checkpointer: Any = None) -> list[dict]:
     """inbox 의 새 이벤트와 재검토할 DEFER 를 이름 순서로 처리한다."""
-    return [handle_event(eid, today, workspace=workspace, decide=decide, agent_factory=agent_factory,
-                         checkpointer=checkpointer) for eid in pending_events(workspace, today)]
+    out = []
+    for eid in pending_events(workspace, today):
+        try:
+            out.append(handle_event(eid, today, workspace=workspace, decide=decide, agent_factory=agent_factory,
+                                    checkpointer=checkpointer))
+        except Exception as e:  # noqa: BLE001 — 정리(보관) 단계 오류도 다음 이벤트를 막지 않는다
+            out.append(_fallback_defer(eid, today, Path(workspace), f"정리 중 오류({type(e).__name__}): {e}"[:300]))
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="inbox 이벤트 재생 (CPA-8)")
     ap.add_argument("--workspace", default="workspace")
-    ap.add_argument("--today", default=date.today().isoformat(), help="판단 기준일 YYYY-MM-DD")
+    ap.add_argument("--today", default=date.today().isoformat(),
+                    help="판단 기준일 YYYY-MM-DD (예제 데이터는 2026-12-14 주 기준)")
+    ap.add_argument("--env", default=".env", help=".env 경로 (있으면 읽음. 값은 출력하지 않는다)")
     ap.add_argument("--event", help="이 이벤트 하나만 (inbox/<id>.md 의 id)")
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--approve", action="store_true", help="승인 요청을 모두 승인 (기본)")
     g.add_argument("--reject", metavar="사유", help="승인 요청을 모두 거절")
     a = ap.parse_args(argv)
+    if a.env and os.path.isfile(a.env):
+        from dotenv import load_dotenv
+
+        load_dotenv(a.env, override=False)
     decide = reject_all(a.reject) if a.reject else approve_all
     ws = Path(a.workspace)
     results = ([handle_event(a.event, a.today, workspace=ws, decide=decide)] if a.event

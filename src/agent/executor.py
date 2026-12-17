@@ -282,6 +282,7 @@ def _add_calendar_event(ws: Path, event_id: str, args: dict, cal=lambda: None) -
                                if args.get(k) not in (None, "")})
     except ValueError as e:
         raise Refused(f"일정 형식 오류: {e}") from e
+    old = _replaced_item(ws, item, args.get("replaces_date"))      # 일정 교체 (CPA-72 D-5). 없으면 None
     path, start = _week_file(ws, item.date)
     if path.exists():
         meta, body = read_frontmatter(path)
@@ -289,11 +290,16 @@ def _add_calendar_event(ws: Path, event_id: str, args: dict, cal=lambda: None) -
     else:
         week, body = CalendarWeek(week_start=start), f"# {start.isoformat()} 주\n"
     for it in week.items:
-        if it.date == item.date and it.company == item.company and it.kind == item.kind:
+        if it.date == item.date and it.company == item.company and it.kind == item.kind and (old is None or it != old[1]):
             raise Refused(f"같은 날 같은 회사 일정이 이미 있습니다: {it.date} {it.title}")
     # 여기까지 검증·중복 검사. 이제 실제 캘린더(켜져 있으면) → md 순서로 반영한다
     client = cal()
     google: dict = {}
+    if old is not None:
+        _remove_item(ws, old, client)
+        if old[0] == path:                        # 같은 주 파일이면 지운 뒤 상태로 다시 읽는다
+            meta, body = read_frontmatter(path)
+            week = CalendarWeek(**meta)
     if client is not None:
         gid = calendar_sync.google_event_id(event_id, item)
         ev = calendar_sync.upsert(client, calendar_sync.to_google_body(item, gid, description=f"취준 비서 승인 일정 (이벤트 {event_id})"))
@@ -308,10 +314,56 @@ def _add_calendar_event(ws: Path, event_id: str, args: dict, cal=lambda: None) -
         if google:
             client.delete(google["google_event_id"])  # 사본(md)과 실제가 어긋나지 않게 되돌린다
         raise Refused(f"일정 파일 기록 실패: {e}") from e
-    _outbox(ws, {"event_id": event_id, "action": "add_calendar_event", **item.model_dump(mode="json", exclude_none=True), **google})
+    replaced = {"replaces": old[1].model_dump(mode="json", exclude_none=True)} if old else {}
+    _outbox(ws, {"event_id": event_id, "action": "add_calendar_event", **item.model_dump(mode="json", exclude_none=True),
+                 **google, **replaced})
     when = f"{item.date} {item.start}~{item.end}" if item.start else str(item.date)
     where = " + 구글 캘린더" if google else ""
+    if old:
+        before = f"{old[1].date} {old[1].start}~{old[1].end}" if old[1].start else str(old[1].date)
+        return f"일정 변경: {before} → {when} {item.title} → /{path.relative_to(ws)}{where}"
     return f"일정 추가: {when} {item.title} → /{path.relative_to(ws)}{where}"
+
+
+def _replaced_item(ws: Path, item: CalendarItem, replaces_date) -> tuple[Path, CalendarItem] | None:
+    """replaces_date 가 있으면 그날의 같은 회사·같은 종류 일정을 찾는다. 없으면 거부 (승인 직전 재검증)."""
+    if replaces_date in (None, ""):
+        return None
+    try:
+        d = date.fromisoformat(str(replaces_date)[:10])
+    except ValueError as e:
+        raise Refused(f"replaces_date 형식 오류: {replaces_date}") from e
+    path, _ = _week_file(ws, d)
+    if path.exists():
+        for it in CalendarWeek(**read_frontmatter(path)[0]).items:
+            if it.date == d and it.company == item.company and it.kind == item.kind:
+                return path, it
+    raise Refused(f"바꿀 기존 일정이 없습니다: {d} {item.company} {item.kind}")
+
+
+def _remove_item(ws: Path, old: tuple[Path, CalendarItem], client) -> None:
+    """기존 일정을 md 에서 지우고, 구글 사본이 있으면(outbox 기록) 그것도 지운다."""
+    path, it = old
+    if client is not None:          # 구글 먼저: 일시 오류면 md 를 건드리기 전에 멈춰, 같은 승인을 다시 보낼 수 있게 한다
+        key = it.model_dump(mode="json", exclude_none=True)
+        for row in reversed(_outbox_rows(ws)):
+            if (row.get("action") == "add_calendar_event" and row.get("google_event_id")
+                    and all(row.get(k) == v for k, v in key.items())):
+                client.delete(row["google_event_id"])
+                break
+    meta, body = read_frontmatter(path)
+    week = CalendarWeek(**meta)
+    week.items = [x for x in week.items if x != it]
+    path.write_text(dump_frontmatter({"week_start": week.week_start.isoformat(),
+                                      "items": [i.model_dump(mode="json", exclude_none=True) for i in week.items]})
+                    + "\n\n" + body.lstrip("\n"), encoding="utf-8")
+
+
+def _outbox_rows(ws: Path) -> list[dict]:
+    p = ws / "outbox" / "actions.jsonl"
+    if not p.is_file():
+        return []
+    return [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
 def _submit_application(ws: Path, event_id: str, args: dict, expected: str | None, today: date) -> str:
