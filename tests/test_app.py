@@ -160,3 +160,20 @@ def test_streamlit_demo_renders_and_flows():
     assert any("침묵 기록 (6)" in t.label for t in at.tabs)
     next(b for b in at.button if b.label == "승인").click().run()
     assert not at.exception and any("승인 대기 (2)" in t.label for t in at.tabs)
+
+
+def test_calendar_change_card_and_failed_badge(tmp_path):
+    # 일정 변경(replaces_date): 그날 같은 회사·종류의 기존 일정 → 새 일정
+    ws = tmp_path / "workspace"
+    shutil.copytree(ROOT / "workspace", ws)
+    args = {"date": "2026-12-17", "start": "16:00", "end": "17:00", "kind": "interview", "company": "nuri-lab",
+            "title": "누리랩 1차 면접", "replaces_date": "2026-12-17"}
+    before = B.replaced_text(ws, args)
+    assert before.startswith("2026-12-17") and "누리랩 1차 면접" in before
+    text = B.approval_text({"name": "add_calendar_event", "args": args, "replaces": before})
+    assert text.startswith("일정 변경: 2026-12-17") and "→ 2026-12-17 16:00~17:00" in text
+    assert B.replaced_text(ws, {**args, "replaces_date": "2026-12-19"}) == ""
+    # 재생이 남긴 처리 실패 줄은 보통 보류와 다르게
+    badges = {"DEFER": "🟡 보류"}
+    assert B.badge_of({"decision": "DEFER", "rule": "INSUFFICIENT_EVIDENCE", "by": "gate"}, badges).startswith("⚠️")
+    assert B.badge_of({"decision": "DEFER", "rule": "CAPACITY", "by": "gate"}, badges) == "🟡 보류"

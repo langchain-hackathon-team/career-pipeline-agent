@@ -203,3 +203,24 @@ def test_decision_log_lines(ws, kw, monkeypatch):
     mail(ws, "e05", "silent 같은 메일\n")
     session.start_event("e05", **kw)
     assert session.read_decisions(ws, event="inbox/e05.md")[0]["trace_id"] is None
+
+
+def test_same_body_again_is_silent_by_gate(ws, kw):
+    """같은 원문 재수신: 처음 것이 끝나면 seen.jsonl 에 남고, 두 번째는 에이전트를 부르지 않고 SILENT·DUPLICATE (by=gate)."""
+    mail(ws, "e07")
+    session.start_event("e07", **kw)
+    session.resume_event("e07", {0: {"type": "approve"}}, **kw)
+    seen = [json.loads(l) for l in (ws / "logs" / "seen.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert seen[-1]["event"] == "inbox/e07.md" and len(seen[-1]["hash"]) == 12
+    mail(ws, "e07b")                                          # 같은 본문, 다른 id
+    r = session.start_event("e07b", **kw)
+    assert r["status"] == "done" and (r["decision"]["decision"], r["decision"]["rule"]) == ("SILENT", "DUPLICATE")
+    row = session.read_decisions(ws, kind="decision")[-1]
+    assert row["event"] == "inbox/e07b.md" and row["by"] == "gate" and row["rule"] == "DUPLICATE"
+    assert len(sent(ws)) == 1                                 # 두 번째는 실행 없음
+
+
+def test_defer_is_not_marked_seen(ws, kw):
+    """DEFER 는 다시 볼 일이라 seen 에 남기지 않는다 → 같은 원문을 다시 판단할 수 있다."""
+    session._mark_seen(ws, mail(ws, "e06"), {"decision": "DEFER"})
+    assert not (ws / "logs" / "seen.jsonl").exists() or "e06" not in (ws / "logs" / "seen.jsonl").read_text(encoding="utf-8")

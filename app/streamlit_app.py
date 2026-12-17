@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from backend import (ACTION_LABEL, REJECT_REASONS, DemoBackend, LocalBackend, all_decisions,  # noqa: E402
-                     approval_text, args_line, edited_decisions, event_id_of, reason_of, result_line, sender_of, silence_rows, subject_of)
+                     approval_text, args_line, badge_of, edited_decisions, event_id_of, reason_of, result_line, sender_of, silence_rows, subject_of)
 
 try:  # CPA-56: 구글 캘린더 일시 오류. 승인 대기는 그대로 남고, 같은 결정을 다시 보내도 안전하다
     from agent.calendar_sync import CalendarUnavailable
@@ -234,7 +234,7 @@ with tab_tl:
         ts = r.get("ts", "")[11:19]
         if r["kind"] == "decision":
             rule = r.get("rule") or ""
-            st.markdown(f"`{ts}` {BADGE.get(r.get('decision'), r.get('decision'))} **{rule}** · {subj}  \n{reason_of(r)}")
+            st.markdown(f"`{ts}` {badge_of(r, BADGE)} **{rule}** · {subj}  \n{reason_of(r)}")
         else:
             st.markdown(f"`{ts}` {result_line(r, be.outbox(eid))}")
 
@@ -246,7 +246,7 @@ with tab_si:
     for r in quiet:
         with st.container(border=True):
             extra = f" · {r['revisit_at']}에 다시 봐요" if r.get("revisit_at") else ""
-            st.markdown(f"{BADGE[r['decision']]} **{r.get('rule') or ''}** · {subject_of(be.meta(event_id_of(r)))}")
+            st.markdown(f"{badge_of(r, BADGE)} **{r.get('rule') or ''}** · {subject_of(be.meta(event_id_of(r)))}")
             st.write(reason_of(r) + extra)
             for ev in r.get("evidence") or []:
                 st.caption(f"근거 `{ev.get('path', '')}` — “{ev.get('excerpt', '')}”")
