@@ -6,7 +6,7 @@ from langchain_core.messages import AIMessage
 
 from test_subagents import call, main_agent, scripted, task_results, with_models, ws  # noqa: F401 (ws는 픽스처)
 from agent import prompts
-from agent.subagents import build_subagents, reports
+from agent.subagents import build_subagents, hooks, reports
 from agent.subagents.tools import PACE_DEFAULTS, pace_assumptions, pace_check
 from rules import workspace as wsf
 
@@ -93,10 +93,97 @@ def test_tool_error_is_need_info(pace_ws):
     assert r.status == "NEED_INFO" and "페이스 계산 실패" in r.reason
 
 
-@pytest.mark.parametrize("advice", ["합격 확률이 높아요.", "붙을 가능성은 35%예요.", "약 0.5 % 정도"])
-def test_probability_in_advice_is_need_info(pace_ws, advice):
-    r = _run(pace_ws, _tool(), call("StrategyReport", report(advice=advice), "s1"))
-    assert r.status == "NEED_INFO" and "확률" in r.reason
+# ---- 훅: 합격 가능성 표현은 그 문장만 지운다 (E11 DEFER 원인, eval S3 루브릭 6) ----
+
+@pytest.mark.parametrize("bad", [
+    "합격 확률이 높아요.", "붙을 가능성은 35%예요.", "서류 합격률이 7%예요.", "가능성이 낮습니다.",
+    "승산이 있어요.", "합격 확률은 말씀드리지 않지만 서두르세요.", "서류 통과 10% 수준이에요.",
+])
+def test_odds_sentence_removed_judgment_kept(pace_ws, bad):
+    keep = "유사 직무까지 넓혀 볼까요?"
+    r = _run(pace_ws, _tool(), call("StrategyReport", report(
+        role_relation="other", verdict="STRATEGY_SHIFT", advice=f"{bad} {keep}"), "s1"))
+    assert r.status == "OK" and r.verdict == "STRATEGY_SHIFT"
+    assert r.advice == keep
+    note = [e.excerpt for e in r.evidence if "합격 가능성 표현" in e.excerpt]
+    assert len(note) == 1 and bad not in note[0]  # 원문 문장은 남기지 않고 걸린 표현만
+
+
+@pytest.mark.parametrize("fact", [
+    "구직 기간의 80%가 지났어요.", "목표일까지 2주 남았어요.", "지금까지 14건 지원했고 서류 통과는 1건이에요.",
+    "주당 2.5건씩 지원하면 돼요.", "새로운 가능성을 열어 볼까요?",
+])
+def test_fact_sentences_pass(pace_ws, fact):
+    r = _run(pace_ws, _tool(), call("StrategyReport", report(advice=fact), "s1"))
+    assert r.status == "OK" and r.advice == fact
+    assert not any("합격 가능성 표현" in e.excerpt for e in r.evidence)
+
+
+def test_strip_odds_keeps_order_and_decimals():
+    text = "목표일까지 2.5주 남았어요. 합격 확률은 낮아요!\n그래도 이번 주 두 곳 더 지원해 봐요."
+    assert hooks.strip_odds(text) == ("목표일까지 2.5주 남았어요. 그래도 이번 주 두 곳 더 지원해 봐요.", ["확률"])
+
+
+def test_all_sentences_removed_still_ok(pace_ws):
+    r = _run(pace_ws, _tool(), call("StrategyReport", report(advice="합격 확률이 낮아요."), "s1"))
+    assert r.status == "OK" and r.advice == ""
+
+
+# ---- 사실값: 지원 수·서류 통과 수 (eval S3 루브릭 2) ----
+
+def _app(ws, slug, stage):
+    """기존 회사 폴더(hanbit-pay)를 복사해 지원 1건을 더한다. 단계만 바꾼다."""
+    import shutil
+    shutil.copytree(ws / "companies" / "hanbit-pay", ws / "companies" / slug)
+    f = ws / "companies" / slug / "applications" / "backend.md"
+    f.write_text(f.read_text(encoding="utf-8").replace("stage: document", f"stage: {stage}"), encoding="utf-8")
+
+
+def test_counts_applications_and_document_passes(pace_ws):
+    before, _ = pace_check(TODAY)
+    assert (before["applied_total"], before["document_passed"]) == (4, 2)  # 기본 데이터: 4건 중 interview까지 간 2건
+    _app(pace_ws, "s3-a", "document")
+    _app(pace_ws, "s3-b", "interview1")
+    after, art = pace_check(TODAY)
+    assert (after["applied_total"], after["document_passed"]) == (6, 3)
+    assert "companies/s3-b/applications/backend.md" in art["evidence"]
+
+
+def test_code_overwrites_counts(pace_ws):
+    content, _ = pace_check(TODAY, "core-works", "server")
+    r = _run(pace_ws, _tool(), call("StrategyReport", report(applied_total=99, document_passed=99), "s1"))
+    assert (r.applied_total, r.document_passed) == (content["applied_total"], content["document_passed"])
+
+
+# ---- 거절 반영: 다른 이벤트에서도 직무 확장을 다시 권하지 않는다 (eval S3 3-3) ----
+
+def _reject(ws, event_id, action):
+    from agent.executor import record_rejection
+    from datetime import date
+    record_rejection(ws, event_id, action, {"add_roles": ["ML Engineer"]}, "지금은 AI Engineer만", date(2027, 1, 13))
+
+
+def test_goal_change_rejection_seen_for_any_event(pace_ws):
+    assert pace_check(TODAY)[0]["strategy_shift_rejected"] is False
+    _reject(pace_ws, "s3-j", "send_reply")
+    assert pace_check(TODAY)[0]["strategy_shift_rejected"] is False
+    _reject(pace_ws, "s3-j", "propose_goal_change")
+    content, art = pace_check(TODAY)
+    assert content["strategy_shift_rejected"] is True and "my/rejections.md" in art["evidence"]
+
+
+def test_rejected_shift_becomes_user_rejected(pace_ws):
+    _reject(pace_ws, "s3-j", "propose_goal_change")
+    r = _run(pace_ws, _tool(slug="", job=""), call("StrategyReport", report(
+        role_relation="other", verdict="STRATEGY_SHIFT", proposed_roles=["ML Engineer"]), "s1"))
+    assert r.status == "OK" and r.verdict == "USER_REJECTED"
+    assert "my/rejections.md" in {e.path for e in r.evidence}
+
+
+def test_rejection_does_not_touch_other_verdicts(pace_ws):
+    _reject(pace_ws, "s3-j", "propose_goal_change")
+    r = _run(pace_ws, _tool(), call("StrategyReport", report(role_relation="other", verdict="ROLE_MISMATCH"), "s1"))
+    assert r.verdict == "ROLE_MISMATCH"
 
 
 # ---- 시나리오 배선 (E10 역할 확장, E11 너무 늦음): 판단은 LLM, 숫자는 goal.md 변경을 따라간다 ----

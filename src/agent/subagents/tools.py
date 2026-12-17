@@ -166,6 +166,27 @@ def pace_assumptions(workspace=None) -> dict[str, float]:
     return values
 
 
+REJECTIONS = "my/rejections.md"
+GOAL_CHANGE = "propose_goal_change"
+
+
+def goal_change_rejected(workspace=None) -> bool:
+    """my/rejections.md에 직무 확장 제안(propose_goal_change) 거절이 있는지. 이벤트는 보지 않는다 (eval S3 3-3).
+
+    표 형식은 executor.record_rejection과 같다: | 날짜 | 이벤트 | 거절한 행동 | 사유 |
+    """
+    from rules import workspace as wsf
+
+    p = wsf.resolve(REJECTIONS, workspace)
+    if not p.is_file():
+        return False
+    for line in p.read_text(encoding="utf-8").splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) >= 3 and cells[2].split(" ", 1)[0] == GOAL_CHANGE:
+            return True
+    return False
+
+
 def pace_check(today: str, company_slug: str = "", job_id: str = "", workspace=None):
     """(LLM에 보낼 dict, 근거 포함 dict | None). 판정은 기존 compute_pace 산술 그대로, 직무 판단은 하지 않는다."""
     import math
@@ -185,6 +206,11 @@ def pace_check(today: str, company_slug: str = "", job_id: str = "", workspace=N
         process_weeks, used_table = checks.expected_weeks(weeks, c.company.type if c else "unknown", workspace)
         in_progress = [f"companies/{s}/applications/{j}.md" for s, cf in companies.items()
                        for j, a in cf.applications.items() if a.result == "in_progress"]
+        apps = {f"companies/{s}/applications/{j}.md": a for s, cf in companies.items()
+                for j, a in cf.applications.items()}
+        # 서류를 통과했다 = 지금 단계가 서류(document)보다 뒤 (불합격·진행 중 상관없이)
+        document_passed = sum(1 for a in apps.values() if a.stage != "document")
+        rejected_shift = goal_change_rejected(workspace)
         a = pace_assumptions(workspace)
         span = (goal.job_search_deadline - goal.started_at).days
         elapsed = round(min(1.0, max(0.0, (t - goal.started_at).days / span)), 2) if span > 0 else 1.0
@@ -205,6 +231,9 @@ def pace_check(today: str, company_slug: str = "", job_id: str = "", workspace=N
         "remaining": pace.remaining,
         "weekly_needed": weekly,
         "weekly_capacity": goal.weekly_capacity,
+        "applied_total": len(apps),
+        "document_passed": document_passed,
+        "strategy_shift_rejected": rejected_shift,
         "target_role": goal.target_role,
         "adjacent_roles": goal.adjacent_roles,
     }
@@ -213,6 +242,9 @@ def pace_check(today: str, company_slug: str = "", job_id: str = "", workspace=N
         evidence.append(f"companies/{c.slug}/jobs/{slug_job}.md" if weeks else f"companies/{c.slug}/company.md")
     if used_table:
         evidence.append("skills/hiring-timeline/SKILL.md")
+    evidence += [p for p in apps if p not in evidence]  # 지원 수·서류 통과 수 근거
+    if rejected_shift:
+        evidence.append(REJECTIONS)
     return content, {**content, "evidence": evidence}
 
 

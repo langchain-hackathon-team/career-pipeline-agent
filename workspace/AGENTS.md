@@ -43,6 +43,7 @@
 | gatekeeper blocked, 그 밖의 rule | SILENT · 같은 rule |
 | strategist verdict=ROLE_MISMATCH | SILENT · ROLE_MISMATCH |
 | strategist verdict=STRATEGY_SHIFT | propose_goal_change 제안 후 ACT · STRATEGY_SHIFT |
+| strategist verdict=USER_REJECTED (직무 확장을 이미 거절함) | SILENT · USER_REJECTED |
 | writer가 대체 일시(slots)를 낸 일정 조율 초안 | send_reply 제안 후 ACT · SCHEDULE_CONFLICT |
 | 그 밖에 초안을 만든 경우 | 외부 행동 제안 후 ACT · FIT (draft_paths = writer의 draft_paths) |
 | 이미 거절된 제안이라 할 일이 없음 | SILENT · USER_REJECTED |

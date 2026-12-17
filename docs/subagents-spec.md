@@ -19,7 +19,7 @@
 | intake | 이벤트 원문 → 종류·회사·job_id·날짜·의심 문장 | 기본 읽기 | 없음 | Haiku 5.5 | 없음 | EventFacts | CPA-47 |
 | gatekeeper | 침묵 규칙 검사 | run_gate | 없음 | Haiku 5.5 | 없음 | GateReport | CPA-13 (규칙 본체 CPA-34~37) |
 | jd-analyst | 공고 요건 ↔ 이력서, 핏 점수 | 기본 읽기 (요건 찾기·판정은 LLM, 원문 대조·점수는 FitScore 훅) | fit-scoring | Sonnet 5.5 | 없음 | FitReport | CPA-19 |
-| strategist | 페이스, 직무 확장 판단 | compute_pace_tool (직무 관계·확장 판단은 LLM, 페이스 숫자는 PaceFromTool 훅이 도구 값으로 덮어씀) | hiring-timeline, pace-strategy | Sonnet 5.5 | 없음 | StrategyReport | CPA-13 |
+| strategist | 페이스, 직무 확장 판단 | compute_pace_tool (직무 관계·확장 판단·넓힐 직무는 LLM, 페이스·지원 수·서류 통과 수는 PaceFromTool 훅이 도구 값으로 덮어씀. advice의 합격 가능성 문장은 훅이 그 문장만 지우고, 직무 확장 거절 기록이 있으면 STRATEGY_SHIFT를 USER_REJECTED로 바꿈) | hiring-timeline, pace-strategy | Sonnet 5.5 | 없음 | StrategyReport | CPA-13 |
 | writer | 자기소개서·회신·일정 조율·면접 준비 초안 | 기본 읽기·쓰기, check_schedule (CPA-51) | interview-prep | Sonnet 5.5 | `/drafts/**` | DraftReport | CPA-19 |
 
 모델은 `SUBAGENT_MODEL_<이름>` → `SUBAGENT_MODEL` → 기본값 순서로 정한다.
@@ -54,6 +54,7 @@ rule 이름은 CPA-1(#25, docs/decision-format.md)을 따른다. `workspace/AGEN
 | GateReport `blocked=true`, 그 밖의 rule | `SILENT`, 같은 rule |
 | StrategyReport `verdict=ROLE_MISMATCH` | `SILENT`, `rule=ROLE_MISMATCH` |
 | StrategyReport `verdict=STRATEGY_SHIFT` | `propose_goal_change` 제안 + `ACT`, `rule=STRATEGY_SHIFT` |
+| StrategyReport `verdict=USER_REJECTED` (직무 확장 거절 기록 있음) | `SILENT`, `rule=USER_REJECTED` |
 | DraftReport `slots`가 있음 (일정 충돌) | `send_reply` 제안 + `ACT`, `rule=SCHEDULE_CONFLICT` |
 | 그 밖에 초안을 만든 경우 | 외부 행동 제안 + `ACT`, `rule=FIT`, `draft_paths`는 DraftReport 값 |
 | DraftReport `notify_only=true` | `ACT`, `rule=FIT`, `draft_paths` 빈 목록 (알림 전용) |
