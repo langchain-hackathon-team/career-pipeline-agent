@@ -14,3 +14,6 @@ workspace/outbox/*
 # 이벤트 재생 (CPA-8): 처리한 이벤트 사본, 시나리오 실행 결과
 workspace/logs/processed/
 runs/
+
+# Gmail에서 가져온 실제 메일 (CPA-63). 가린 본문이라도 레포에 올리지 않는다
+workspace/inbox/gm-*.md

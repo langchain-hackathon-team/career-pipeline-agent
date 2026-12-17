@@ -94,6 +94,19 @@ python -m ingest 이력서.docx --text-only               # 모델 없이 추출
 
 구글이 일시 오류(네트워크, 5xx, 토큰 만료)를 내면 실행을 거부하지 않고 승인 대기를 유지하므로, 문제를 고친 뒤 같은 승인을 다시 보내면 됩니다(한 번만 반영). 연동을 끄면(`CALENDAR_SYNC=`) md만으로 계속할 수 있습니다. 사용자가 구글 캘린더에 직접 넣은 일정은 아직 여력·충돌 판단에 들어가지 않습니다.
 
+### Gmail 채용 메일 가져오기 (CPA-63, 선택, 읽기 전용)
+
+데모 계정의 **지정 라벨** 메일만 `workspace/inbox/gm-<메시지 id>.md`로 가져옵니다. 처리(판단·승인)는 이벤트 재생이나 화면이 그대로 합니다. 범위는 `gmail.readonly` 하나라 메일을 보내거나 지우지 않습니다. 본문의 주민번호·이메일·전화번호는 저장하기 전에 가리고(보낸 사람·제목은 그대로), 가져온 파일은 git이 무시합니다.
+
+1. 캘린더 연동과 같은 OAuth 클라이언트를 씁니다. Google Cloud 콘솔에서 **Gmail API**를 켜고, 동의 화면 범위에 `.../auth/gmail.readonly`를 추가합니다.
+2. 데모 계정 Gmail에서 라벨(예: `채용`)을 만들고 가져올 메일에 붙입니다.
+3. `pip install -c requirements.lock.txt -e ".[calendar]"` 후 `.env`에 `GMAIL_IMPORT=on`, `GMAIL_LABEL=채용`을 넣습니다.
+4. 실행합니다. 처음 한 번 브라우저 로그인 창이 뜨면 데모 계정으로 동의합니다. 토큰은 캘린더와 따로 `~/.config/cpa/gmail-token.json`에 저장됩니다(공유 금지).
+
+```bash
+python -m agent.gmail_import --env .env            # 라벨 메일 → inbox (이미 있거나 처리한 메일은 건너뜀)
+```
+
 실행 방법(이벤트 재생, 화면)은 구현이 끝나면 이 자리에 적습니다.
 
 ## 협업 규칙
