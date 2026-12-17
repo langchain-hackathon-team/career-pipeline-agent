@@ -62,8 +62,6 @@ def run_one(scenario_dir: Path, out: Path, **kw: Any) -> dict:
         for rel in ("logs/decisions.jsonl", "outbox/actions.jsonl", "logs/seen.jsonl", "my/rejections.md"):
             if (ws / rel).exists():
                 shutil.copy2(ws / rel, out / Path(rel).name)
-        if (ws / "logs" / "runs").is_dir():          # 실행 기록 (CPA-64)
-            shutil.copytree(ws / "logs" / "runs", out / "runs", dirs_exist_ok=True)
         if (ws / "drafts").is_dir():
             shutil.copytree(ws / "drafts", out / "drafts", dirs_exist_ok=True)
     final = next((r for r in reversed(logs) if r.get("kind") == "decision" and r.get("event") == expected["event"]), {})
@@ -75,8 +73,7 @@ def run_one(scenario_dir: Path, out: Path, **kw: Any) -> dict:
         "actual": {"decision": final.get("decision"), "rule": final.get("rule"), "reason": final.get("reason"),
                    "requests": [a["action"] for a in logs if a.get("kind") == "approval"],
                    "executed": [a["action"] for a in actions]},
-        "results": [{k: r.get(k) for k in ("event", "status", "archived", "updated")} for r in results],
-        "usage": _usage(results),
+        "results": [{k: r.get(k) for k in ("event", "status", "archived")} for r in results],
     }
     e, a = row["expected"], row["actual"]
     row["match"] = {"decision": e["decision"] == a["decision"], "rule": e["rule"] == a["rule"],
@@ -86,25 +83,14 @@ def run_one(scenario_dir: Path, out: Path, **kw: Any) -> dict:
     return row
 
 
-def _usage(results: list[dict]) -> dict:
-    """시나리오 안 이벤트들의 하네스 사용 합계 (agent.trace.HarnessUsage)."""
-    total: dict[str, int] = {}
-    for r in results:
-        for k, v in (r.get("usage") or {}).items():
-            total[k] = total.get(k, 0) + v
-    return total
-
-
 def summary(rows: list[dict]) -> str:
     ok = lambda b: "O" if b else "X"
-    lines = ["| 시나리오 | 기대 | 실제 | decision | rule | 승인 요청 | 실행 | 계획 | 서브에이전트 | 읽은 파일 | 초 |",
-             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    lines = ["| 시나리오 | 기대 | 실제 | decision | rule | 승인 요청 | 실행 | 초 |", "| --- | --- | --- | --- | --- | --- | --- | --- |"]
     for r in rows:
-        e, a, m, u = r["expected"], r["actual"], r["match"], r.get("usage") or {}
+        e, a, m = r["expected"], r["actual"], r["match"]
         got = r["error"] or f"{a['decision']} {a['rule']} 요청{a['requests']} 실행{a['executed']}"
         lines.append(f"| {r['scenario']} | {e['decision']} {e['rule']} 요청{e['requests']} | {got} | {ok(m['decision'])} | "
-                     f"{ok(m['rule'])} | {ok(m['requests'])} | {ok(m['executed'])} | {u.get('planning_updates', '-')} | "
-                     f"{u.get('subagent_calls', '-')} | {u.get('files_read', '-')} | {r['seconds']} |")
+                     f"{ok(m['rule'])} | {ok(m['requests'])} | {ok(m['executed'])} | {r['seconds']} |")
     n = len(rows)
     lines.append("")
     lines.append("맞음: " + ", ".join(f"{k} {sum(r['match'][k] for r in rows)}/{n}" for k in ("decision", "rule", "requests", "executed")))

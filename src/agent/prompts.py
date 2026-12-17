@@ -187,17 +187,3 @@ ACTION_DONE = "승인되어 실행했습니다(모의): {name}. 실행 기록은
 
 # general-purpose 서브에이전트 자리를 막는 빈 서브에이전트 (deepagents가 기본값을 붙이지 않게 한다)
 DISABLED_GENERAL_PURPOSE = "사용하지 않는다. 이 서브에이전트에는 일을 맡기지 마라."
-
-# ---- 메인 에이전트 플래닝 (CPA-64) ----
-# deepagents 0.7부터 TodoListMiddleware(write_todos)는 opt-in이라 build_agent가 직접 붙인다.
-# 기본 프롬프트는 "간단한 일에는 쓰지 말라"고 해서, 이벤트마다 계획을 세우라는 이 프롬프트로 바꾼다.
-PLANNING_PROMPT = """## `write_todos` (계획)
-
-이벤트를 받으면 다른 도구보다 먼저 write_todos로 이 이벤트의 처리 계획을 세운다.
-- 항목은 실제로 할 일만 3~6개로 쓴다. 보통 순서: 사실 확인(intake) → 침묵 규칙(gatekeeper) → 핏·페이스(jd-analyst, strategist) → 초안(writer) → 외부 행동 제안 → Decision.
-- 항목에 무엇을 근거로 볼지(파일 경로, 서브에이전트 이름)를 짧게 적는다.
-- 한 단계를 시작하면 in_progress, 끝나면 바로 completed로 갱신한다. 여러 단계를 몰아서 갱신하지 않는다.
-- 차단(SILENT·DEFER)되거나 할 필요가 없어진 항목은 목록에서 빼고, 남은 항목을 completed로 정리한다.
-- write_todos는 한 번에 하나씩만 부른다(병렬 호출 금지).
-- 마지막 write_todos 다음에 Decision으로 답한다. 계획을 끝냈다는 것만으로는 답이 아니다.
-"""
