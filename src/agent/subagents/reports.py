@@ -103,13 +103,22 @@ class FitReport(_Report):
 
 class StrategyReport(_Report):
     role_relation: Literal["target", "other"] = Field(description="공고 직무가 목표·유사 직무면 target")
-    verdict: Literal["ok", "ROLE_MISMATCH", "STRATEGY_SHIFT"]
+    # USER_REJECTED: 전략 전환을 권할 상황이지만 사용자가 직무 확장 제안을 이미 거절함 (eval S3 3-3)
+    verdict: Literal["ok", "ROLE_MISMATCH", "STRATEGY_SHIFT", "USER_REJECTED"]
     # 아래 숫자는 계산 도구 결과를 코드가 덮어쓴다(CPA-13). 합격 확률은 사용자 문장에 쓰지 않는다(CPA-39 비목표)
     pace_verdict: Literal["relaxed", "tight", "unrealistic", "too_late", "unknown"] = "unknown"
     weekly_needed: float | None = Field(default=None, description="주간 필요 지원 수. 코드가 채운다. 계산할 수 없으면 null")
     in_progress: int = Field(default=0, description="진행 중 지원 수. 코드가 채운다")
     elapsed_ratio: float | None = Field(default=None, description="구직 기간 경과율 0~1. 코드가 채운다")
-    advice: str = Field(default="", description="사용자에게 보여 줄 한두 문장. 합격 확률 숫자는 쓰지 않는다")
+    applied_total: int = Field(default=0, description="지금까지 지원한 수. 코드가 채운다. 0을 넣는다")
+    document_passed: int = Field(default=0, description="서류를 통과한 지원 수. 코드가 채운다. 0을 넣는다")
+    proposed_roles: list[str] = Field(
+        default_factory=list,
+        description="verdict=STRATEGY_SHIFT일 때 넓힐 직무 1~3개 (goal.md의 adjacent_roles·이 공고 직무 중). 아니면 빈 목록")
+    overlap_skills: list[str] = Field(
+        default_factory=list,
+        description="이 공고 요구 기술 중 목표 직무와 겹치는 것 (공고 원문 표기). 판단하지 않았으면 빈 목록")
+    advice: str = Field(default="", description="사용자에게 보여 줄 한두 문장. %와 확률·합격률·가능성 같은 합격 가능성 표현은 쓰지 않는다")
 
 
 # ---- writer (내용은 CPA-19에서 채움) ----

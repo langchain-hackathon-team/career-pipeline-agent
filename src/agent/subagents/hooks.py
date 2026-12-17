@@ -307,7 +307,34 @@ class FitScore(AgentMiddleware):
         })}
 
 
-_PROBABILITY = re.compile(r"\d+(?:\.\d+)?\s*%|확률")
+# 합격 가능성을 평가하는 표현 (CPA-39 비목표: 사용자에게 합격 확률을 말하지 않는다).
+# 경과율 같은 사실 퍼센트("구직 기간의 80%")는 막지 않는다. 퍼센트는 합격·전형 단어 가까이 있을 때만 막는다
+_ODDS_WORDS = re.compile(r"확률|합격률|통과율|승산|가능성[이은가도]?\s*(?:높|낮|크|적|희박|없)")
+_ODDS_CONTEXT = r"(?:합격|통과|서류|면접|최종|붙|가능성)"
+_PCT = r"\d+(?:\.\d+)?\s*%"
+_ODDS_PERCENT = re.compile(rf"{_ODDS_CONTEXT}[^.!?\n]{{0,15}}?{_PCT}|{_PCT}[^.!?\n]{{0,15}}?{_ODDS_CONTEXT}")
+# 문장 끝: 마침표·물음표·느낌표 뒤 공백, 또는 줄바꿈. "2.5주"처럼 공백 없는 소수점은 자르지 않는다
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n+")
+
+
+def odds_match(sentence: str) -> str | None:
+    """문장에서 합격 가능성 평가 표현을 찾으면 걸린 부분, 없으면 None."""
+    m = _ODDS_WORDS.search(sentence) or _ODDS_PERCENT.search(sentence)
+    return m.group(0) if m else None
+
+
+def strip_odds(text: str) -> tuple[str, list[str]]:
+    """합격 가능성 표현이 있는 문장만 지운다. (남은 문장, 걸린 표현 목록)."""
+    kept, hits = [], []
+    for sentence in _SENTENCE_END.split(text.strip()):
+        if not sentence.strip():
+            continue
+        hit = odds_match(sentence)
+        if hit:
+            hits.append(hit)
+        else:
+            kept.append(sentence.strip())
+    return " ".join(kept), hits
 
 
 def _last_tool_artifact(state, name: str):
@@ -321,11 +348,13 @@ def _last_tool_artifact(state, name: str):
 
 
 class PaceFromTool(AgentMiddleware):
-    """strategist 출력 보정 (CPA-13 옵션 B): 페이스 숫자는 compute_pace_tool 결과로 덮어쓴다.
+    """strategist 출력 보정 (CPA-13 옵션 B, E11·S3 보강): 사실값은 compute_pace_tool 결과로 덮어쓴다.
 
     - 도구를 부르지 않았거나 도구가 오류를 냈으면 NEED_INFO (숫자 없이 판단하지 않는다)
-    - pace_verdict·weekly_needed·in_progress·elapsed_ratio는 도구 artifact 값으로 바꾼다. LLM이 쓴 값은 버린다
-    - advice에 확률·퍼센트가 있으면 NEED_INFO (CPA-39: 합격 확률을 사용자에게 말하지 않는다)
+    - pace_verdict·weekly_needed·in_progress·elapsed_ratio·applied_total·document_passed는 도구 artifact 값으로 바꾼다
+    - advice에 합격 가능성 표현이 있으면 그 문장만 지우고 판단(status·verdict)은 그대로 둔다.
+      지운 사실은 evidence에 걸린 표현만 남긴다(원문 문장은 남기지 않는다, CPA-39)
+    - 사용자가 직무 확장 제안(propose_goal_change)을 거절한 적이 있으면 STRATEGY_SHIFT를 USER_REJECTED로 바꾼다 (eval S3 3-3)
     """
 
     def after_agent(self, state, runtime):
@@ -343,16 +372,30 @@ class PaceFromTool(AgentMiddleware):
         if "error" in art:
             return {"structured_response": report.model_copy(update={
                 "status": "NEED_INFO", "reason": f"페이스 계산 실패: {art['error']}"})}
-        if _PROBABILITY.search(report.advice):
-            return {"structured_response": report.model_copy(update={
-                "status": "NEED_INFO", "reason": "advice에 확률 표현이 있음 (사용자에게 합격 확률을 말하지 않는다)"})}
-        known = {e.path for e in report.evidence}
-        evidence = list(report.evidence) + [
-            Evidence(path=p, excerpt="compute_pace_tool 계산 근거") for p in art.get("evidence", []) if p not in known]
-        return {"structured_response": report.model_copy(update={
+
+        update = {
             "pace_verdict": art["pace_verdict"],
             "weekly_needed": art["weekly_needed"],
             "in_progress": art["in_progress"],
             "elapsed_ratio": art["elapsed_ratio"],
-            "evidence": evidence,
-        })}
+            "applied_total": art.get("applied_total", 0),
+            "document_passed": art.get("document_passed", 0),
+        }
+        known = {e.path for e in report.evidence}
+        evidence = list(report.evidence) + [
+            Evidence(path=p, excerpt="compute_pace_tool 계산 근거") for p in art.get("evidence", []) if p not in known]
+
+        advice, hits = strip_odds(report.advice)
+        if hits:
+            update["advice"] = advice
+            evidence.append(Evidence(
+                path="skills/pace-strategy/SKILL.md",
+                excerpt=f"advice에서 합격 가능성 표현 문장 {len(hits)}개 제거 (걸린 표현: {', '.join(hits)})"))
+
+        if art.get("strategy_shift_rejected") and report.verdict == "STRATEGY_SHIFT":
+            update["verdict"] = "USER_REJECTED"
+            evidence.append(Evidence(path="my/rejections.md",
+                                     excerpt="사용자가 직무 확장 제안(propose_goal_change)을 이미 거절함"))
+
+        update["evidence"] = evidence
+        return {"structured_response": report.model_copy(update=update)}

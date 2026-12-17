@@ -166,3 +166,89 @@ def test_writer_accepts_when_no_conflict(demo):
     args = {"event_path": "/inbox/m01.md", "date": "2026-12-22", "start": "14:00", "end": "", "today": "2026-12-16"}
     out, _ = _run(demo, "12월 22일 14:00에 참석하겠습니다.\n", _draft([]), check_args=args)
     assert out.status == "OK" and out.slots == []
+
+
+# ---- 종일 준비 일정 (CPA-71, E13 핵심 데모 형태) ----
+
+E13_WEEK = """---
+week_start: 2026-12-14
+items:
+  - {date: 2026-12-15, kind: test, company: nova-data, title: 노바데이터 과제 수행}
+  - {date: 2026-12-16, kind: prep, company: nuri-lab, title: 누리랩 1차 면접 준비}
+  - {date: 2026-12-17, kind: interview, company: nuri-lab, title: 누리랩 1차 면접}
+  - {date: 2026-12-18, kind: prep, company: nova-data, title: 노바데이터 과제 마무리 (하루 종일)}
+  - {date: 2026-12-19, kind: test, company: nova-data, title: 노바데이터 과제 제출 마감 18:00}
+---
+"""
+E13_TODAY = date(2026, 12, 14)
+
+
+@pytest.fixture
+def e13(ws, monkeypatch):
+    monkeypatch.setenv("CPA_WORKSPACE", str(ws))
+    (ws / "calendar" / "2026-W51.md").write_text(E13_WEEK, encoding="utf-8")
+    (ws / "inbox" / "m01.md").write_text(MAIL.replace("누리랩", "코어웍스").replace("nuri-lab", "core-works"),
+                                         encoding="utf-8")
+    return ws
+
+
+def test_untimed_prep_day_is_conflict(e13):
+    r = schedule.check(date(2026, 12, 18), "14:00", "15:00", E13_TODAY, exclude_company="core-works")
+    assert r.conflict and [(c.date, c.kind, c.company) for c in r.conflicts] == [(date(2026, 12, 18), "prep", "nova-data")]
+    assert "calendar/2026-W51.md" in r.evidence
+
+
+def test_e13_candidates_start_after_blocked_days(e13):
+    r = schedule.check(date(2026, 12, 18), "14:00", "15:00", E13_TODAY, exclude_company="core-works")
+    assert min(c.date for c in r.candidates) == date(2026, 12, 21)   # 15 test·16 prep·17 면접·18 prep, 19 토요일
+
+
+def test_validate_slots_rejects_prep_day(e13):
+    S = schedule.Slot
+    problems = schedule.validate_slots([S(date(2026, 12, 16), "14:00", "15:00"), S(date(2026, 12, 21), "14:00", "15:00")],
+                                       60, E13_TODAY, "core-works")
+    assert len(problems) == 1 and problems[0].startswith("2026-12-16") and "충돌" in problems[0]
+
+
+def test_own_company_prep_does_not_block(e13):
+    assert not schedule.check(date(2026, 12, 16), "14:00", "15:00", E13_TODAY, exclude_company="nuri-lab").conflict
+    assert schedule.check(date(2026, 12, 16), "14:00", "15:00", E13_TODAY, exclude_company="core-works").conflict
+
+
+def _week52(ws, *items):
+    body = "".join(f"  - {i}\n" for i in items)
+    (ws / "calendar" / "2026-W52.md").write_text(f"---\nweek_start: 2026-12-21\nitems:\n{body}---\n", encoding="utf-8")
+
+
+def test_timed_prep_blocks_only_its_hours(e13):
+    _week52(e13, "{date: 2026-12-22, start: '10:00', end: '12:00', kind: prep, company: bada-soft, title: 준비}")
+    assert schedule.check(date(2026, 12, 22), "11:00", "12:00", E13_TODAY).conflict
+    assert not schedule.check(date(2026, 12, 22), "14:00", "15:00", E13_TODAY).conflict
+
+
+@pytest.mark.parametrize("kind", ["document", "other"])
+def test_untimed_document_or_other_does_not_block(e13, kind):
+    _week52(e13, f"{{date: 2026-12-22, kind: {kind}, company: bada-soft, title: 마감 표시}}")
+    assert not schedule.check(date(2026, 12, 22), "14:00", "15:00", E13_TODAY).conflict
+
+
+def test_period_prep_does_not_block(e13):
+    _week52(e13, "{date: 2026-12-21, end_date: 2026-12-24, kind: prep, company: bada-soft, title: 긴 준비 기간}")
+    assert not schedule.check(date(2026, 12, 22), "14:00", "15:00", E13_TODAY).conflict
+
+
+def test_tool_shows_prep_without_company(e13):
+    content, result = sub_tools.schedule_check("/inbox/m01.md", "2026-12-18", "14:00", "15:00", "2026-12-14")
+    text = json.dumps(content, ensure_ascii=False)
+    assert content["conflict"] and "준비" in text
+    assert "노바데이터" not in text and "nova-data" not in text and "과제" not in text
+    assert result.conflicts[0].company == "nova-data"
+
+
+def test_writer_prep_day_slot_falls_back(e13):
+    args = {"event_path": "/inbox/m01.md", "date": "2026-12-18", "start": "14:00", "end": "15:00", "today": "2026-12-14"}
+    out, text = _run(e13, BODY, _draft([_slot("2026-12-16", "14:00", "15:00"), _slot("2026-12-21", "14:00", "15:00")]),
+                     check_args=args)
+    assert out.status == "OK"
+    assert all(s.date >= "2026-12-21" for s in out.slots)
+    assert "12월 16일" not in text
