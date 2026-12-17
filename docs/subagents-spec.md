@@ -19,7 +19,7 @@
 | intake | 이벤트 원문 → 종류·회사·job_id·날짜·의심 문장 | 기본 읽기 | 없음 | Haiku 5.5 | 없음 | EventFacts | CPA-47 |
 | gatekeeper | 침묵 규칙 검사 | run_gate | 없음 | Haiku 5.5 | 없음 | GateReport | CPA-13 (규칙 본체 CPA-34~37) |
 | jd-analyst | 공고 요건 ↔ 이력서, 핏 점수 | 기본 읽기 (요건 찾기·판정은 LLM, 원문 대조·점수는 FitScore 훅) | fit-scoring | Sonnet 5.5 | 없음 | FitReport | CPA-19 |
-| strategist | 페이스, 직무 확장 판단 | compute_pace_tool (직무 관계·확장 판단은 LLM, 페이스 숫자는 PaceFromTool 훅이 도구 값으로 덮어씀) | hiring-timeline, pace-strategy | Sonnet 5.5 | 없음 | StrategyReport | CPA-13 |
+| strategist | 페이스, 직무 확장 판단 | compute_pace_tool (직무 관계·확장 판단·넓힐 직무는 LLM, 페이스·지원 수·서류 통과 수는 PaceFromTool 훅이 도구 값으로 덮어씀. advice의 합격 가능성 문장은 훅이 그 문장만 지우고, 직무 확장 거절 기록이 있으면 STRATEGY_SHIFT를 USER_REJECTED로 바꿈) | hiring-timeline, pace-strategy | Sonnet 5.5 | 없음 | StrategyReport | CPA-13 |
 | writer | 자기소개서·회신·일정 조율·면접 준비 초안 | 기본 읽기·쓰기, check_schedule (CPA-51) | interview-prep | Sonnet 5.5 | `/drafts/**` | DraftReport | CPA-19 |
 
 모델은 `SUBAGENT_MODEL_<이름>` → `SUBAGENT_MODEL` → 기본값 순서로 정한다.
@@ -37,7 +37,7 @@ intake ─▶ gatekeeper ─┬─▶ jd-analyst ─┬─▶ writer
 | --- | --- | --- |
 | intake | 이벤트 경로, 오늘 날짜 | 항상 gatekeeper로. NEED_INFO면 DEFER |
 | gatekeeper | event_path, company_slug, job_id, today, 새 공고면 deadline·process_weeks·company_type (EventFacts 값 그대로) | `blocked=true`면 그 rule로 SILENT/DEFER하고 끝. NEED_INFO면 DEFER |
-| jd-analyst · strategist | 공고 경로(새 공고면 이벤트 경로), 공고 직무, 오늘 날짜 | 공고 이벤트(`kind=job`)일 때만. 서로 의존이 없어 동시에 호출 |
+| jd-analyst · strategist | 공고 경로(새 공고면 이벤트 경로), 공고 직무, 오늘 날짜. strategist는 company_slug·job_id와 새 공고면 process_weeks·company_type(EventFacts 값 그대로, gatekeeper와 같은 전형 기간) | 공고 이벤트(`kind=job`)일 때만. 서로 의존이 없어 동시에 호출 |
 | writer | event-id, 초안 종류, 반영할 요건과 근거(FitReport에서) | 지원·회신하기로 했을 때만 |
 
 메일 이벤트(`mail_*`)는 jd-analyst·strategist 없이 바로 writer(회신 초안) 또는 종료.
@@ -45,17 +45,26 @@ intake ─▶ gatekeeper ─┬─▶ jd-analyst ─┬─▶ writer
 
 ## Report와 Decision 대응
 
+rule 이름은 CPA-1(#25, docs/decision-format.md)을 따른다. `workspace/AGENTS.md`에 같은 표가 있다(CPA-7).
+
 | Report 값 | Decision |
 | --- | --- |
-| 어느 Report든 `status=NEED_INFO` (규칙 입력 오류, 근거 없음, 수신자 불일치 포함) | `decision=DEFER`, summary에 reason |
-| GateReport `blocked=true`, rule=CAPACITY | `DEFER`, `rule=CAPACITY` |
+| 어느 Report든 `status=NEED_INFO` (규칙 입력 오류, 근거 없음, 수신자 불일치 포함) | `DEFER`, `rule=INSUFFICIENT_EVIDENCE`, reason에 무엇이 모자란지 |
+| GateReport `blocked=true`, rule=CAPACITY | `DEFER`, `rule=CAPACITY`, `revisit_at`은 사유의 재검토 날짜 |
 | GateReport `blocked=true`, 그 밖의 rule | `SILENT`, 같은 rule |
 | StrategyReport `verdict=ROLE_MISMATCH` | `SILENT`, `rule=ROLE_MISMATCH` |
-| StrategyReport `verdict=STRATEGY_SHIFT` | `ACT`, `rule=STRATEGY_SHIFT` (직무 확장 승인 요청) |
-| 그 밖에 초안을 만든 경우 | `ACT`, `rule=FIT`, `draft_paths`는 DraftReport 값 |
-| DraftReport `notify_only=true` | `ACT`, `draft_paths` 빈 목록 (알림 전용, CPA-40 제안) |
+| StrategyReport `verdict=STRATEGY_SHIFT` | `propose_goal_change` 제안 + `ACT`, `rule=STRATEGY_SHIFT` |
+| StrategyReport `verdict=USER_REJECTED` (직무 확장 거절 기록 있음) | `SILENT`, `rule=USER_REJECTED` |
+| DraftReport `slots`가 있음 (일정 충돌) | `send_reply` 제안 + `ACT`, `rule=SCHEDULE_CONFLICT` |
+| 그 밖에 초안을 만든 경우 | 외부 행동 제안 + `ACT`, `rule=FIT`, `draft_paths`는 DraftReport 값 |
+| DraftReport `notify_only=true` | `ACT`, `rule=FIT`, `draft_paths` 빈 목록 (알림 전용) |
+| 제안이 이미 거절됨 (`/my/rejections.md`, 가드가 알림) | `SILENT`, `rule=USER_REJECTED` |
 
 각 Report의 `evidence`는 Decision의 `evidence`로 그대로 모은다.
+
+메인의 PipelineGuard(CPA-7, `src/agent/guard.py`)가 두 가지를 코드로 지킨다.
+- gatekeeper 결과가 없거나, 막혔거나, NEED_INFO면 jd-analyst·strategist·writer 위임을 실행하지 않고 "위임 생략: ..."을 돌려준다. gatekeeper와 같은 턴에 부른 위임도 결과 전이라 막힌다.
+- `/my/rejections.md`에 있는 외부 행동(같은 이벤트·같은 행동)은 승인 카드 전에 `already_rejected`로 바꿔 "이미 거절됨"을 돌려준다.
 
 ## 범위 밖으로 전달한 것
 
@@ -72,7 +81,7 @@ intake ─▶ gatekeeper ─┬─▶ jd-analyst ─┬─▶ writer
 
 ## 일정 충돌·조율 초안 (CPA-51)
 
-- 계산은 `src/rules/schedule.py`(LLM 없음): 충돌 = 시각 있는 일정과 겹침, 다른 회사 테스트·과제 기간 안, 시각 없는 면접·테스트가 있는 날. 가용 시간 = 쉬는 요일·공휴일 제외 `daily_hours` − (면접 시간 + 이동 2시간). 후보 = 평일 10~18시 정시 시작, 점심 12~13시 제외, 하루 최대 3개, 10개까지.
+- 계산은 `src/rules/schedule.py`(LLM 없음): 충돌 = 시각 있는 일정과 겹침, 다른 회사 테스트·과제 기간 안, 시각 없는 면접·테스트·준비(prep) 일정이 있는 날(서류·기타와 기간 준비 일정은 막지 않음, CPA-71). 가용 시간 = 쉬는 요일·공휴일 제외 `daily_hours` − (면접 시간 + 이동 2시간). 후보 = 평일 10~18시 정시 시작, 점심 12~13시 제외, 하루 최대 3개, 10개까지.
 - writer는 일정 메일이면 `check_schedule`을 먼저 부른다. 도구가 LLM에 주는 내용에는 다른 회사 이름·전형이 없다("기존 일정(테스트·과제 기간, 12/19까지)"). 회사 이름·근거 경로는 도구 artifact(근거용)에만 있다.
 - 충돌이면 writer가 후보 중 2~3개를 골라 `slots`에 적고, 초안 본문에는 `{{SLOTS}}`만 쓴다.
 - `ScheduleGuard` 훅:
@@ -81,7 +90,7 @@ intake ─▶ gatekeeper ─┬─▶ jd-analyst ─┬─▶ writer
   - `{{SLOTS}}`를 코드가 채움
   - 본문에 slots·제안 시각 밖의 시각이 있으면 NEED_INFO
   - 초안·slots에 다른 회사 이름·slug가 있으면 NEED_INFO
-- Decision 대응: `slots`가 있으면 `ACT`(일정 조율 승인 요청). `rule`은 팀 회의에서 `SCHEDULE_CONFLICT`를 정하기 전까지 `null`(CPA-40 8절).
+- Decision 대응: `slots`가 있으면 `ACT`, `rule=SCHEDULE_CONFLICT`(일정 조율 승인 요청, CPA-1에서 추가).
 - 도구·훅은 `build_subagents(workspace)`로 받은 폴더를 읽는다(CPA-54). workspace를 넘기지 않으면 `CPA_WORKSPACE` → 저장소 `workspace/` 순서다. 환경 변수는 프로세스 전체에 하나라서 API 서버·병렬 실행에서는 인자로 넘긴다.
 
 ## 핏 채점 (CPA-19)
