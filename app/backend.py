@@ -1,0 +1,214 @@
+"""화면이 부르는 백엔드 두 가지 (CPA-24·25). 둘 다 같은 메서드·반환 모양이라 화면 코드는 하나다.
+
+- LocalBackend: 실제 에이전트. src/agent/session.py(CPA-50) 함수를 같은 프로세스에서 바로 부른다(HTTP 없음).
+- DemoBackend: 모델·키 없이 화면만 보여 주는 데모. app/demo/mails.json 에 시나리오별 판단을 미리 넣어 두었다.
+  외부 행동은 실행하지 않고 메모리에만 기록한다.
+
+반환 모양은 agent.session 과 같다.
+- arrive / resume → {"status": "waiting_approval" | "done", "event_id", "approvals": [{index, name, args, description}],
+  "decision": {decision, rule, reason, summary, evidence, revisit_at} | None}
+- pending() → [{"event_id", "event", "approvals", ...}]
+- decisions(kind) → logs/decisions.jsonl 줄 (kind=decision | approval, CPA-4)
+"""
+from __future__ import annotations
+
+import json
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+
+DEMO_MAILS: list[dict] = json.loads((Path(__file__).parent / "demo" / "mails.json").read_text(encoding="utf-8"))
+_MAIL = {m["id"]: m for m in DEMO_MAILS}
+
+
+def subject_of(meta: dict) -> str:
+    return meta.get("subject") or meta.get("title") or ""
+
+
+def sender_of(meta: dict) -> str:
+    company = meta.get("company", "")
+    return f"{company} <{meta['sender']}>" if meta.get("sender") else f"{company} 채용공고"
+
+
+class DemoBackend:
+    mode = "demo"
+
+    def __init__(self) -> None:
+        self.events: dict[str, dict] = {}
+        self._pending: dict[str, dict] = {}
+        self._log: list[dict] = []
+        self._outbox: list[dict] = []
+
+    def mails_left(self) -> list[dict]:
+        return [m for m in DEMO_MAILS if m["id"] not in self.events]
+
+    def meta(self, event_id: str) -> dict:
+        return self.events.get(event_id, {}).get("meta", {})
+
+    def body(self, event_id: str) -> str:
+        return self.events.get(event_id, {}).get("body", "")
+
+    def arrive(self, mail_id: str) -> dict:
+        m = _MAIL[mail_id]
+        self.events[mail_id] = {"meta": m["meta"], "body": m["body"]}
+        demo = m["demo"]
+        if demo.get("approvals"):
+            self._pending[mail_id] = {"event_id": mail_id, "event": f"inbox/{mail_id}.md", "approvals": demo["approvals"]}
+            return {"status": "waiting_approval", "event_id": mail_id, "approvals": demo["approvals"], "decision": None}
+        dec = self._decide(mail_id)
+        return {"status": "done", "event_id": mail_id, "approvals": [], "decision": dec}
+
+    def pending(self) -> list[dict]:
+        return list(self._pending.values())
+
+    def resume(self, event_id: str, decisions: dict[int, dict]) -> dict:
+        pend = self._pending[event_id]
+        reqs = pend["approvals"]
+        if sorted(decisions) != [r["index"] for r in reqs]:
+            raise ValueError("모든 행동에 결정이 필요해요")
+        self._pending.pop(event_id)
+        for r in reqs:
+            d = decisions[r["index"]]
+            args = d.get("args") if d["type"] == "edit" else r["args"]
+            result = "rejected" if d["type"] == "reject" else "executed"
+            if result == "executed":
+                self._outbox.append({"event_id": event_id, "action": r["name"], **args})
+            self._log.append({**self._head(event_id, "approval"), "action": r["name"], "args": args, "choice": d["type"],
+                              "result": result, "message": d.get("message", "") if result == "rejected" else ""})
+        return {"status": "done", "event_id": event_id, "approvals": [], "decision": self._decide(event_id)}
+
+    def decisions(self, kind: str | None = None) -> list[dict]:
+        return [r for r in self._log if kind is None or r["kind"] == kind]
+
+    def drafts(self, event_id: str) -> dict[str, str]:
+        return dict(_MAIL[event_id]["demo"].get("drafts", {})) if event_id in _MAIL else {}
+
+    def outbox(self, event_id: str) -> list[dict]:
+        return [o for o in self._outbox if o["event_id"] == event_id]
+
+    def _head(self, event_id: str, kind: str) -> dict:
+        return {"kind": kind, "ts": datetime.now().isoformat(timespec="seconds"), "event": f"inbox/{event_id}.md",
+                "thread_id": f"{event_id}-demo", "trace_id": None}
+
+    def _decide(self, event_id: str) -> dict:
+        demo = _MAIL[event_id]["demo"]
+        dec = {"decision": demo["decision"], "rule": demo["rule"], "reason": demo["reason"], "summary": demo["reason"],
+               "evidence": demo.get("evidence", []), "draft_paths": [], "revisit_at": demo.get("revisit_at")}
+        self._log.append({**self._head(event_id, "decision"), **dec, "by": "agent"})
+        return dec
+
+
+class LocalBackend:
+    """실제 에이전트. today 는 판단 기준일(시나리오 재생은 2026-12-14)."""
+
+    mode = "local"
+
+    def __init__(self, workspace: Path, today: date | None = None, agent_factory: Any = None, checkpointer: Any = None):
+        from agent import session
+
+        self.s = session
+        self.ws = Path(workspace)
+        self.today = today
+        self.kw: dict[str, Any] = {"workspace": self.ws}
+        if agent_factory is not None:
+            self.kw["agent_factory"] = agent_factory
+        if checkpointer is not None:
+            self.kw["checkpointer"] = checkpointer
+
+    def _events(self) -> dict[str, dict]:
+        return {e["event_id"]: e for e in self.s.list_events(self.ws)}
+
+    def mails_left(self) -> list[dict]:
+        have = self._events()
+        return [m for m in DEMO_MAILS if m["id"] not in have]
+
+    def meta(self, event_id: str) -> dict:
+        return self._events().get(event_id, {})
+
+    def body(self, event_id: str) -> str:
+        p = self.ws / "inbox" / f"{event_id}.md"
+        if not p.exists():
+            return ""
+        text = p.read_text(encoding="utf-8")
+        return text.split("---\n", 2)[2] if text.startswith("---\n") and text.count("---\n") >= 2 else text
+
+    def arrive(self, mail_id: str) -> dict:
+        """데모 메일 하나를 inbox 에 넣고(메일 워커 흉내) 에이전트를 돌린다."""
+        m = _MAIL[mail_id]
+        self.s.save_event(mail_id, m["meta"], m["body"], workspace=self.ws)
+        return self.s.start_event(mail_id, today=self.today, **self.kw)
+
+    def pending(self) -> list[dict]:
+        return self.s.list_pending(self.ws)
+
+    def resume(self, event_id: str, decisions: dict[int, dict]) -> dict:
+        return self.s.resume_event(event_id, decisions, **self.kw)
+
+    def decisions(self, kind: str | None = None) -> list[dict]:
+        return self.s.read_decisions(self.ws, kind=kind)
+
+    def drafts(self, event_id: str) -> dict[str, str]:
+        return self.s.read_drafts(event_id, workspace=self.ws)
+
+    def outbox(self, event_id: str) -> list[dict]:
+        p = self.ws / "outbox" / "actions.jsonl"
+        rows = [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip()] if p.exists() else []
+        return [r for r in rows if r.get("event_id") == event_id]
+
+
+# ---------- 화면용 순수 함수 (테스트 대상) ----------
+
+ACTION_LABEL = {"send_reply": "회신 보내기", "add_calendar_event": "캘린더에 일정 넣기",
+                "submit_application": "지원서 제출", "propose_goal_change": "목표 직무 넓히기 제안"}
+REJECT_REASONS = ["지금은 하지 않을래요", "일정이 맞지 않아요", "초안이 마음에 안 들어요", "기타"]
+
+
+def event_id_of(row: dict) -> str:
+    """판단 로그 줄의 event(inbox/<id>.md) → <id>"""
+    return Path(row.get("event", "")).stem
+
+
+def silence_rows(log: list[dict]) -> list[dict]:
+    """알리지 않은 판단(SILENT·DEFER)만, 최신순."""
+    return [r for r in reversed(log) if r.get("kind") == "decision" and r.get("decision") in ("SILENT", "DEFER")]
+
+
+def reason_of(dec: dict) -> str:
+    return dec.get("reason") or dec.get("summary") or ""
+
+
+def all_decisions(approvals: list[dict], choice: str, message: str = "") -> dict[int, dict]:
+    if choice == "reject":
+        return {a["index"]: {"type": "reject", "message": message or "사용자 거절"} for a in approvals}
+    return {a["index"]: {"type": "approve"} for a in approvals}
+
+
+def edited_decisions(approvals: list[dict], picks: dict[int, str], texts: dict[int, str], message: str = "") -> dict[int, dict]:
+    """행동마다 승인/거절을 고르고, 인자 JSON 을 고쳤으면 edit 로 보낸다. JSON 이 틀리면 ValueError."""
+    out: dict[int, dict] = {}
+    for a in approvals:
+        i = a["index"]
+        if picks.get(i) == "reject":
+            out[i] = {"type": "reject", "message": message or "사용자 거절"}
+            continue
+        args = json.loads(texts.get(i) or "{}")
+        if not isinstance(args, dict):
+            raise ValueError("인자는 JSON 객체여야 해요")
+        out[i] = {"type": "approve"} if args == a.get("args", {}) else {"type": "edit", "args": args}
+    return out
+
+
+def result_line(row: dict, outbox: list[dict]) -> str:
+    """승인 로그 한 줄 → 화면 문장. 구글 캘린더에 실제로 만들어졌으면 링크를 붙인다(CPA-56)."""
+    label = ACTION_LABEL.get(row.get("action"), row.get("action", ""))
+    res = row.get("result")
+    if res == "rejected":
+        return f"🚫 {label}: 거절하셨어요. 같은 제안은 다시 하지 않을게요."
+    if res == "refused":
+        return f"⚠️ {label}: 실행 전 확인에서 멈췄어요. {row.get('message', '')}".strip()
+    line = f"✅ {label}: 실행했어요(모의)"
+    if row.get("action") == "add_calendar_event":
+        link = next((o.get("google_link") for o in outbox if o.get("action") == "add_calendar_event" and o.get("google_link")), "")
+        if link:
+            line += f" · [구글 캘린더에서 보기]({link})"
+    return line
