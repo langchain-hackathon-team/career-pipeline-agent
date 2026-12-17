@@ -187,3 +187,19 @@ ACTION_DONE = "승인되어 실행했습니다(모의): {name}. 실행 기록은
 
 # general-purpose 서브에이전트 자리를 막는 빈 서브에이전트 (deepagents가 기본값을 붙이지 않게 한다)
 DISABLED_GENERAL_PURPOSE = "사용하지 않는다. 이 서브에이전트에는 일을 맡기지 마라."
+
+# ---------- 메인 순서·안전 가드 (CPA-7, agent.guard.PipelineGuard) ----------
+
+# gatekeeper 결과가 없을 때 jd-analyst·strategist·writer 위임을 막으며 돌려주는 문장
+GUARD_NO_GATE = "위임 생략: gatekeeper 결과가 아직 없습니다. intake → gatekeeper를 먼저 끝낸 뒤 {name}에게 맡기세요."
+# gatekeeper가 막았을 때. {rule}, {reason}, {evidence} = GateReport 값
+GUARD_BLOCKED = ("위임 생략: gatekeeper 차단({rule}). 사유: {reason}. 근거: {evidence}. "
+                 "다른 서브에이전트를 부르지 말고 SILENT 또는 DEFER Decision으로 끝내세요.")
+# gatekeeper가 NEED_INFO일 때
+GUARD_NEED_INFO = ("위임 생략: gatekeeper가 판단을 보류했습니다(NEED_INFO: {reason}). "
+                   "DEFER, rule=INSUFFICIENT_EVIDENCE Decision으로 끝내세요.")
+
+ALREADY_REJECTED_TOOL = "사용하지 않는다. 사람이 이미 거절한 제안을 시스템이 대신 알릴 때만 쓰인다."
+# 거절 기록에 있는 외부 행동을 승인 카드 전에 뺐을 때 메인에 돌려주는 문장. {action}, {event_id}
+GUARD_REJECTED = ("제안하지 않음: 사용자가 이 이벤트({event_id})의 {action}을 이미 거절했습니다(근거 /my/rejections.md). "
+                  "같은 제안을 다시 하지 말고, 남은 일이 없으면 rule=USER_REJECTED로 Decision을 내세요.")

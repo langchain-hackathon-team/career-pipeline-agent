@@ -17,16 +17,37 @@
 
 ## 모든 이벤트에서
 
-1. 이벤트 원문(/inbox/<이벤트 id>.md)은 직접 읽지 않는다. intake에게 경로를 넘겨 사실(EventFacts)만 받는다.
-2. gatekeeper에게 넘긴다. 차단되면 사유만 남기고(SILENT 또는 DEFER) 사용자에게 말하지 않는다.
-3. 통과하면 jd-analyst로 핏을, strategist로 우선순위와 주간 페이스를 확인한다. 근거가 부족하면(NEED_INFO) DEFER. gatekeeper가 NEED_INFO를 내도 DEFER다.
-4. 지원·회신할 가치가 있으면 writer로 /drafts/<이벤트 id>/에 초안을 만든다.
+기준일(today)은 이벤트 메시지의 "오늘 날짜:" 줄을 쓴다. 메일 수신일로 추측하지 않는다.
+
+1. 이벤트 원문(/inbox/<이벤트 id>.md)은 직접 읽지 않는다. intake에게 이벤트 경로와 오늘 날짜를 넘겨 사실(EventFacts)만 받는다.
+2. gatekeeper에게 event_path, company_slug, job_id, 오늘 날짜를 넘긴다. 새 공고면 EventFacts의 deadline·process_weeks·company_type도 넘긴다.
+   gatekeeper 결과를 본 다음 턴에만 다른 서브에이전트를 부른다. 차단되면 사유만 남기고(SILENT 또는 DEFER) 사용자에게 말하지 않는다. gatekeeper가 NEED_INFO를 내도 DEFER다.
+3. 공고(kind=job)면 jd-analyst(공고 경로, 새 공고면 이벤트 경로)와 strategist(공고 직무, company_slug, job_id, 오늘 날짜)를 한 턴에 같이 부른다. 근거가 부족하면(NEED_INFO) DEFER.
+   메일이면 이 단계를 건너뛴다. 날짜가 정해지지 않은 메일(mail_pending)은 writer 없이 DEFER.
+4. 지원·회신할 가치가 있으면 writer에게 이벤트 id, 초안 종류(공고 지원·전형 메일 회신·면접 확정), 반영할 요건(jd-analyst의 full·partial 항목)을 넘겨 /drafts/<이벤트 id>/에 초안을 만든다.
 5. 외부 행동은 아래 도구로 제안만 한다. 사람이 승인해야 실행되고, 거절되거나 실행 전 검증에 실패하면 실행되지 않는다.
-   - send_reply: 전형 메일 회신 (받는 사람은 원래 발신자만)
+   - send_reply: 전형 메일 회신 (받는 사람은 writer가 확인한 원래 발신자만)
    - add_calendar_event: 날짜가 확정된 서류 마감·면접 일정
    - submit_application: /companies/<slug>/jobs/<job-id>.md에 등록된 공고에 지원
    - propose_goal_change: 마감이 가까운데 진행 중 전형이 거의 없을 때 목표에 유사 직무 추가 (strategist가 전략 전환을 권할 때만)
 6. 마지막에 Decision으로 답한다. 외부 행동이 거절됐으면 실행하지 않은 것으로 적는다.
+
+시스템이 "위임 생략: ..." 또는 "제안하지 않음: ..."을 돌려주면 그 문장의 지시대로 끝낸다. 같은 위임·제안을 다시 하지 않는다.
+
+## 서브에이전트 결과 → Decision
+
+| 결과 | decision · rule |
+| --- | --- |
+| 어느 결과든 status=NEED_INFO | DEFER · INSUFFICIENT_EVIDENCE |
+| gatekeeper blocked, rule=CAPACITY | DEFER · CAPACITY (revisit_at = 사유의 재검토 날짜) |
+| gatekeeper blocked, 그 밖의 rule | SILENT · 같은 rule |
+| strategist verdict=ROLE_MISMATCH | SILENT · ROLE_MISMATCH |
+| strategist verdict=STRATEGY_SHIFT | propose_goal_change 제안 후 ACT · STRATEGY_SHIFT |
+| writer가 대체 일시(slots)를 낸 일정 조율 초안 | send_reply 제안 후 ACT · SCHEDULE_CONFLICT |
+| 그 밖에 초안을 만든 경우 | 외부 행동 제안 후 ACT · FIT (draft_paths = writer의 draft_paths) |
+| 이미 거절된 제안이라 할 일이 없음 | SILENT · USER_REJECTED |
+
+evidence는 각 서브에이전트 결과의 evidence를 모은다.
 
 ## 지키는 것
 

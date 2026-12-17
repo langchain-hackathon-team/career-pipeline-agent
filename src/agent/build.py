@@ -8,6 +8,7 @@ create_deep_agent에 파일시스템 백엔드, 메모리(AGENTS.md), 스킬, �
 - 메인의 파일 쓰기는 /drafts/** 만 허용. outbox·calendar·rejections 같은 상태 파일은 executor만 쓴다
 - deepagents가 자동으로 붙이는 general-purpose 서브에이전트는 메인 도구를 물려받으므로, 도구 없는 같은 이름 spec으로 막는다
 - 거절 기록(/my/rejections.md)을 AGENTS.md와 함께 memory로 매번 읽는다
+- PipelineGuard(CPA-7): gatekeeper 차단·보류 뒤의 위임과, 이미 거절된 외부 행동 제안을 코드가 막는다 (agent/guard.py)
 
 확인한 버전: deepagents 0.7.53, langgraph 1.3.3
 참고: https://docs.langchain.com/oss/python/deepagents/customization
@@ -21,6 +22,8 @@ from typing import Any
 from deepagents import FilesystemPermission, create_deep_agent
 from deepagents.backends import FilesystemBackend
 from langgraph.checkpoint.memory import MemorySaver
+
+from agent.guard import PipelineGuard
 
 WORKSPACE = Path(__file__).resolve().parents[2] / "workspace"
 
@@ -105,5 +108,6 @@ def build_agent(
         skills=["/skills/"],
         interrupt_on=interrupt_on or None,
         response_format=response_format,
+        middleware=[PipelineGuard(workspace)],
         checkpointer=checkpointer if checkpointer is not None else MemorySaver(),
     )

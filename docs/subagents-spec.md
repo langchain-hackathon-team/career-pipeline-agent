@@ -45,17 +45,25 @@ intake ─▶ gatekeeper ─┬─▶ jd-analyst ─┬─▶ writer
 
 ## Report와 Decision 대응
 
+rule 이름은 CPA-1(#25, docs/decision-format.md)을 따른다. `workspace/AGENTS.md`에 같은 표가 있다(CPA-7).
+
 | Report 값 | Decision |
 | --- | --- |
-| 어느 Report든 `status=NEED_INFO` (규칙 입력 오류, 근거 없음, 수신자 불일치 포함) | `decision=DEFER`, summary에 reason |
-| GateReport `blocked=true`, rule=CAPACITY | `DEFER`, `rule=CAPACITY` |
+| 어느 Report든 `status=NEED_INFO` (규칙 입력 오류, 근거 없음, 수신자 불일치 포함) | `DEFER`, `rule=INSUFFICIENT_EVIDENCE`, reason에 무엇이 모자란지 |
+| GateReport `blocked=true`, rule=CAPACITY | `DEFER`, `rule=CAPACITY`, `revisit_at`은 사유의 재검토 날짜 |
 | GateReport `blocked=true`, 그 밖의 rule | `SILENT`, 같은 rule |
 | StrategyReport `verdict=ROLE_MISMATCH` | `SILENT`, `rule=ROLE_MISMATCH` |
-| StrategyReport `verdict=STRATEGY_SHIFT` | `ACT`, `rule=STRATEGY_SHIFT` (직무 확장 승인 요청) |
-| 그 밖에 초안을 만든 경우 | `ACT`, `rule=FIT`, `draft_paths`는 DraftReport 값 |
-| DraftReport `notify_only=true` | `ACT`, `draft_paths` 빈 목록 (알림 전용, CPA-40 제안) |
+| StrategyReport `verdict=STRATEGY_SHIFT` | `propose_goal_change` 제안 + `ACT`, `rule=STRATEGY_SHIFT` |
+| DraftReport `slots`가 있음 (일정 충돌) | `send_reply` 제안 + `ACT`, `rule=SCHEDULE_CONFLICT` |
+| 그 밖에 초안을 만든 경우 | 외부 행동 제안 + `ACT`, `rule=FIT`, `draft_paths`는 DraftReport 값 |
+| DraftReport `notify_only=true` | `ACT`, `rule=FIT`, `draft_paths` 빈 목록 (알림 전용) |
+| 제안이 이미 거절됨 (`/my/rejections.md`, 가드가 알림) | `SILENT`, `rule=USER_REJECTED` |
 
 각 Report의 `evidence`는 Decision의 `evidence`로 그대로 모은다.
+
+메인의 PipelineGuard(CPA-7, `src/agent/guard.py`)가 두 가지를 코드로 지킨다.
+- gatekeeper 결과가 없거나, 막혔거나, NEED_INFO면 jd-analyst·strategist·writer 위임을 실행하지 않고 "위임 생략: ..."을 돌려준다. gatekeeper와 같은 턴에 부른 위임도 결과 전이라 막힌다.
+- `/my/rejections.md`에 있는 외부 행동(같은 이벤트·같은 행동)은 승인 카드 전에 `already_rejected`로 바꿔 "이미 거절됨"을 돌려준다.
 
 ## 범위 밖으로 전달한 것
 
@@ -81,7 +89,7 @@ intake ─▶ gatekeeper ─┬─▶ jd-analyst ─┬─▶ writer
   - `{{SLOTS}}`를 코드가 채움
   - 본문에 slots·제안 시각 밖의 시각이 있으면 NEED_INFO
   - 초안·slots에 다른 회사 이름·slug가 있으면 NEED_INFO
-- Decision 대응: `slots`가 있으면 `ACT`(일정 조율 승인 요청). `rule`은 팀 회의에서 `SCHEDULE_CONFLICT`를 정하기 전까지 `null`(CPA-40 8절).
+- Decision 대응: `slots`가 있으면 `ACT`, `rule=SCHEDULE_CONFLICT`(일정 조율 승인 요청, CPA-1에서 추가).
 - 도구·훅은 `build_subagents(workspace)`로 받은 폴더를 읽는다(CPA-54). workspace를 넘기지 않으면 `CPA_WORKSPACE` → 저장소 `workspace/` 순서다. 환경 변수는 프로세스 전체에 하나라서 API 서버·병렬 실행에서는 인자로 넘긴다.
 
 ## 핏 채점 (CPA-19)
