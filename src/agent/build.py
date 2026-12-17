@@ -8,6 +8,7 @@ create_deep_agent에 파일시스템 백엔드, 메모리(AGENTS.md), 스킬, �
 - 메인의 파일 쓰기는 /drafts/** 만 허용. outbox·calendar·rejections 같은 상태 파일은 executor만 쓴다
 - deepagents가 자동으로 붙이는 general-purpose 서브에이전트는 메인 도구를 물려받으므로, 도구 없는 같은 이름 spec으로 막는다
 - 거절 기록(/my/rejections.md)을 AGENTS.md와 함께 memory로 매번 읽는다
+- PipelineGuard(CPA-7): gatekeeper 차단·보류 뒤의 위임과, 이미 거절된 외부 행동 제안을 코드가 막는다 (agent/guard.py)
 
 플래닝 (CPA-64, plans/CPA-64.md): deepagents 0.7부터 TodoListMiddleware가 opt-in이라 직접 붙인다.
 메인만 계획을 세운다(서브에이전트는 한 가지 일만 해서 붙이지 않는다). 실행 기록은 agent.trace가 상태에서 뽑는다.
@@ -25,6 +26,8 @@ from deepagents import FilesystemPermission, create_deep_agent
 from deepagents.backends import FilesystemBackend
 from langchain.agents.middleware import TodoListMiddleware
 from langgraph.checkpoint.memory import MemorySaver
+
+from agent.guard import PipelineGuard
 
 WORKSPACE = Path(__file__).resolve().parents[2] / "workspace"
 
@@ -106,6 +109,7 @@ def build_agent(
         from .prompts import PLANNING_PROMPT
 
         middleware.append(TodoListMiddleware(system_prompt=PLANNING_PROMPT))
+    middleware.append(PipelineGuard(workspace))  # CPA-7: 계획(write_todos) 뒤에 순서·거절 가드
 
     return create_deep_agent(
         model=model,
