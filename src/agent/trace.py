@@ -3,7 +3,7 @@
 LLM 없이 상태(messages, todos, structured_response)만 읽는다. 뽑는 것:
 - 플래닝: write_todos 호출마다의 계획 스냅숏
 - 파일시스템: 읽은 파일(read_file), 둘러본 경로(ls·glob·grep), 로드한 스킬(/skills/ 아래), 쓴 초안(write_file·edit_file)
-- 서브에이전트: task 호출(이름, 맡긴 일, 돌려준 status)
+- 서브에이전트: task 호출(이름, 맡긴 일, 돌려준 status), intake가 돌려준 사실(EventFacts, 재생이 상태 파일 갱신에 씀)
 - 승인: interrupt_on 도구 호출과 결과(실행·거절·실패)
 - 최종 Decision
 
@@ -72,6 +72,7 @@ class RunTrace(BaseModel):
     subagents: list[SubagentCall]
     approvals: list[ApprovalCall]
     decision: dict[str, Any] | None
+    facts: dict[str, Any] | None = Field(default=None, description="intake가 처음 OK로 돌려준 EventFacts. 없으면 null")
     usage: HarnessUsage
 
 
@@ -94,15 +95,20 @@ def _short(text: str, limit: int = SUMMARY_LIMIT) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
-def _report_status(content: str) -> str | None:
-    """서브에이전트 보고서(JSON)의 status. JSON이 아니면 None."""
+def _report(content: str) -> dict | None:
+    """서브에이전트 보고서(JSON). JSON 객체가 아니면 None."""
     try:
         data = json.loads(content)
     except (TypeError, ValueError):
         return None
-    if isinstance(data, dict) and isinstance(data.get("status"), str):
-        return data["status"]
-    return None
+    return data if isinstance(data, dict) else None
+
+
+def _report_status(content: str) -> str | None:
+    """서브에이전트 보고서(JSON)의 status. JSON이 아니면 None."""
+    data = _report(content)
+    status = (data or {}).get("status")
+    return status if isinstance(status, str) else None
 
 
 def _abs(path: str) -> str:
@@ -142,6 +148,7 @@ def summarize(state: dict, event_id: str, workspace: Path | str | None = None) -
     drafts: list[str] = []
     subagents: list[SubagentCall] = []
     approvals: list[ApprovalCall] = []
+    facts: dict | None = None
 
     for message in messages:
         if _get(message, "type") != "ai":
@@ -158,7 +165,13 @@ def summarize(state: dict, event_id: str, workspace: Path | str | None = None) -
             elif name in WRITE_TOOLS:
                 drafts.append(args.get("file_path", ""))
             elif name == "task":
-                status = _report_status(_text(_get(result, "content", ""))) if result is not None else None
+                content = _text(_get(result, "content", "")) if result is not None else ""
+                status = _report_status(content)
+                report = _report(content)
+                # 처음 OK인 intake 보고서만 쓴다. 메인이 나중에 일부 필드만 다시 묻는 경우가 있다(E07)
+                if (facts is None and args.get("subagent_type") == "intake" and report
+                        and report.get("status") == "OK" and report.get("kind")):
+                    facts = report
                 subagents.append(SubagentCall(
                     name=args.get("subagent_type", ""), task=_short(args.get("description", "")), status=status,
                 ))
@@ -189,6 +202,7 @@ def summarize(state: dict, event_id: str, workspace: Path | str | None = None) -
         subagents=subagents,
         approvals=approvals,
         decision=decision,
+        facts=facts,
         usage=HarnessUsage(
             planning_updates=len(plans),
             files_read=len(files_read),
