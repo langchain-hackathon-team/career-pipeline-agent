@@ -84,4 +84,13 @@ PR 1 (이 PR): 플래닝 켜기 + 실행 기록
 - 실행 기록 예: E07 → 서브에이전트 6회(intake·gatekeeper·jd-analyst·strategist·writer·intake), 읽은 파일 2개, 초안 2개, 승인 2건 실행
 - 참고: `.env`의 LangSmith 키로 업로드가 401(Unauthorized)로 실패. 판단에는 영향 없음 → CPA-31(LangSmith 연결) 확인 필요
 
-남은 것 (PR 2, #27·#29 머지 뒤): 재생에서 이벤트마다 `write_trace` 호출, 새 공고 jobs/ 등록·지원 단계 갱신, inbox 일괄 처리 요약, 시나리오 비교표에 하네스 사용 열
+PR 2 (같은 PR #32에 이어서, #27·#29 머지 뒤)
+- `src/agent/replay.py`: 이벤트를 끝내면 checkpointer에서 상태를 다시 읽어 `logs/runs/<event-id>.json·.md` 저장(`record_trace`), intake 사실로 지원 단계 갱신, ACT로 처리한 새 공고는 `logs/processed/` 대신 `companies/<slug>/jobs/<event-id>.md`로 옮김(workspace-spec 이벤트 수명 4번), 메일에 job_id 기록. CLI는 `inbox_report`(판단별 건수·하네스 사용 합계·이벤트별 한 줄) 출력
+- `src/agent/records.py` (새 파일): `register_job`(회사 폴더가 없으면 `co-<event-id>`로 company.md도 만듦, 지원 파일은 만들지 않음), `update_application`(단계는 앞으로만, 불합격은 result=rejected, 진행 기록 표에 한 줄). DEFER·NO_CHANGE·의심 문장이 있는 메일은 바꾸지 않고, SCHEDULE_CONFLICT는 단계만 옮기고 next_step_at은 그대로
+- `src/agent/trace.py`: intake가 처음 OK로 돌려준 EventFacts를 `facts`로 남김
+- `src/agent/scenarios.py`: 비교표에 계획·서브에이전트·읽은 파일 열, 실행 기록을 결과 폴더에 복사
+- 테스트: `tests/test_records.py` 10개. 전체 290 passed
+
+실제 모델 (Sonnet 5.5, 2026-12-17, 이 브랜치 + #13 합친 임시 폴더): **decision 14/14, rule 14/14, requests 14/14, executed 14/14**
+- 정리 결과: 새 공고 ACT 3건(E01·E03·E11)이 `companies/co-*/jobs/`에 등록, E07·E08·E13은 코어웍스 지원 단계 갱신, 시나리오마다 `python -m wsformat.check` OK
+- 이 실행에서 E12(메일 속 지시)가 누리랩 지원 단계를, E13(일정 조율)이 바꾸려는 면접 시각을 next_step_at으로 바꿨음 → 위 예외(의심 문장·NO_CHANGE·SCHEDULE_CONFLICT)를 넣고 같은 사실로 단위 테스트 추가. 모델 판단에는 영향이 없는 코드 후처리라 다시 돌리지는 않음

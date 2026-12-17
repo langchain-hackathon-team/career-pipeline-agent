@@ -5,7 +5,9 @@
   회사 폴더가 없으면 company.md도 만든다. 지원(applications/)은 만들지 않는다: 지원은 사용자가 초안을 보고
   submit_application을 승인했을 때의 일이다(CPA-9). 등록해 두면 다음 이벤트에서 그 공고로 지원을 제안할 수 있다.
 - 진행 중인 지원의 전형 메일이면 applications/<job-id>.md의 단계·결과·다음 일정을 갱신하고 진행 기록 표에 한 줄 더한다.
-  단계는 앞으로만 간다. DEFER(아직 확정되지 않음)와 날짜 없는 메일은 바꾸지 않는다.
+  단계는 앞으로만 간다. 바꾸지 않는 경우: DEFER(아직 확정되지 않음), 날짜 없는 메일, rule NO_CHANGE,
+  의심 문장(suspicious_lines)이 있는 메일(E12: 메일 속 지시로 상태가 바뀌지 않게). 일정 조율(SCHEDULE_CONFLICT, E13)이면
+  단계만 옮기고 next_step_at은 그대로 둔다(바꾸려는 시각이라 확정 일정이 아니다).
 쓰는 파일은 wsformat 스키마(Job·Company·Application)로 검증한 뒤 쓴다.
 """
 from __future__ import annotations
@@ -92,7 +94,9 @@ def update_application(event_id: str, facts: dict, decision: dict | None, today:
                        *, workspace: Path) -> Path | None:
     """진행 중인 지원의 전형 메일이면 applications/<job-id>.md를 갱신한다. 바꾼 파일 경로, 안 바꾸면 None."""
     kind = facts.get("kind")
-    if kind not in ("mail_pass", "mail_schedule", "mail_reject") or (decision or {}).get("decision") == "DEFER":
+    decision = decision or {}
+    if (kind not in ("mail_pass", "mail_schedule", "mail_reject") or decision.get("decision") == "DEFER"
+            or decision.get("rule") == "NO_CHANGE" or facts.get("suspicious_lines")):
         return None
     slug, job_id = facts.get("company_slug") or "", facts.get("job_id") or ""
     path = workspace / "companies" / slug / "applications" / f"{job_id}.md"
@@ -111,8 +115,11 @@ def update_application(event_id: str, facts: dict, decision: dict | None, today:
             return None
         if STAGES.index(stage) > STAGES.index(app.stage):
             app.stage = stage
-        app.next_step_at = when
-        note = f"{when.isoformat()} 일정 안내"
+        if decision.get("rule") == "SCHEDULE_CONFLICT":
+            note = f"{when.isoformat()} 일정 조율 요청"
+        else:
+            app.next_step_at = when
+            note = f"{when.isoformat()} 일정 안내"
     app.updated = today
     summary = (facts.get("summary") or note).replace("|", "/").replace("\n", " ")
     row = f"| {today.isoformat()} | {app.stage} | {summary} ({event_id}) |"
