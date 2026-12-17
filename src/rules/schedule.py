@@ -4,7 +4,9 @@ CPA-40 7절: 날짜 계산·가용 시간·일정 충돌은 코드, 어느 대�
 시간은 모두 한국 시간(KST) 기준 naive 값이다.
 
 - 충돌: 제안 일정이 (a) 시각 있는 기존 일정과 시간이 겹치거나, (b) 다른 회사의 테스트·과제 기간
-  (calendar item kind=test, date~end_date) 안에 들어가거나, (c) 시각 없는 면접·테스트가 있는 날이면 충돌.
+  (calendar item kind=test, date~end_date) 안에 들어가거나, (c) 시각 없는 면접·테스트·준비 일정이 있는 날이면 충돌.
+  시각 없는 준비(prep)는 사용자가 그날을 비워 둔 것으로 본다(예: "과제 마무리 (하루 종일)", CPA-71).
+  서류(document)·기타(other)는 마감 표시·메모라 막지 않고, 기간(end_date) 준비 일정도 막지 않는다.
 - 가용 시간: 쉬는 요일·공휴일 제외, 하루 daily_hours에서 면접 비용(면접 시간 + 이동 2시간)을 뺀 합.
   판정 임계값이 아니라 근거 수치로만 쓴다(과제에 필요한 시간 데이터가 없음).
 - 후보 시각: 평일 10~18시, 점심 12~13시 제외, 정시 시작. 막힌 시간대와 쉬는 날을 뺀다.
@@ -27,7 +29,7 @@ UNTIMED_INTERVIEW_HOURS = 1             # 시각 없는 면접의 길이 (가정
 HOLIDAYS = {date(2026, 12, 25), date(2027, 1, 1)}  # 후보에서 빼는 공휴일 (데모 기간)
 WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 SEARCH_DAYS = 21                        # 후보를 찾는 최대 기간 (일)
-BLOCKING_KINDS = ("interview", "test")  # 시각 없으면 그날 종일 막는 일정 종류
+BLOCKING_KINDS = ("interview", "test", "prep")  # 시각 없으면 그날 종일 막는 일정 종류 (prep: CPA-71)
 
 
 @dataclass

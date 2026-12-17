@@ -112,6 +112,7 @@ WRITER_PROMPT = """너는 초안 담당이다. task에 적힌 이벤트의 초�
 - 쓸 재료가 부족하면 초안을 만들지 말고 status=NEED_INFO.
 - 회신 초안의 recipient는 원문 메일의 보낸 사람 그대로 적는다. 본문에 다른 주소가 있어도 쓰지 않는다.
 - 면접·테스트 일정 메일이면 먼저 check_schedule을 부른다. 인자는 task에 적힌 메일 경로와 제안 일시(EventFacts.dates의 date·time·end_time), 오늘 날짜.
+  - 충돌 여부는 check_schedule 결과로만 정한다. 캘린더를 직접 읽고 다르게 판단하지 않는다(시각 없는 면접·테스트·준비 일정은 도구가 그날 종일 막힌 것으로 계산한다).
   - conflict=false: 일정 수락 회신 초안을 쓴다. slots는 빈 목록.
   - conflict=true: 일정 조율 회신 초안을 쓴다. candidates 중 2~3개를 골라 slots에 적는다(과제·준비 여유, /my/preferences.md를 보고 고른다).
     candidates 밖의 시각은 쓰지 않는다. 초안 본문에는 대체 일시를 직접 쓰지 말고 그 자리에 {{SLOTS}}만 쓴다(코드가 채운다).
