@@ -1,7 +1,7 @@
 """에이전트 본체 (CPA-6).
 
 create_deep_agent에 파일시스템 백엔드, 메모리(AGENTS.md), 스킬, 체크포인터를 연결한다.
-도구와 서브에이전트는 직접 만들지 않고 agent.tools.TOOLS, agent.subagents.SUBAGENTS를
+도구와 서브에이전트는 직접 만들지 않고 agent.tools.TOOLS, agent.subagents.build_subagents(workspace)를
 가져다 넣는다. 승인 대상 도구는 interrupt_on으로 묶는다 (CPA-30).
 
 안전장치 (CPA-30, plans/CPA-30.md):
@@ -67,7 +67,7 @@ def build_agent(
     """에이전트를 만들어 돌려준다.
 
     - model: 생략하면 환경 변수 AGENT_MODEL("provider:model"), 없으면 DEFAULT_MODEL
-    - tools / subagents: 생략하면 agent.tools.TOOLS, agent.subagents.SUBAGENTS (CPA-47의 서브에이전트 5개)
+    - tools / subagents: 생략하면 agent.tools.TOOLS, agent.subagents.build_subagents(workspace) (CPA-47의 서브에이전트 5개, CPA-54)
     - workspace: 에이전트가 읽고 쓰는 폴더. 경로는 이 폴더 기준 "/companies/<slug>/jobs/..." 형태로 보인다 (workspace/README.md)
     - checkpointer: 승인 재개에 필요. 생략하면 메모리 체크포인터
     - response_format: 최종 판단 형식. 보통 rules.schemas.Decision. pydantic 클래스를 넘기면 Claude 모델일 때
@@ -79,9 +79,10 @@ def build_agent(
 
         tools = list(TOOLS)
     if subagents is None:
-        from agent.subagents import SUBAGENTS
+        from agent.subagents import build_subagents
 
-        subagents = list(SUBAGENTS)
+        # 서브에이전트 도구·훅도 메인과 같은 workspace를 읽게 한다 (CPA-54)
+        subagents = build_subagents(workspace)
     if not any(s.get("name") == GENERAL_PURPOSE for s in subagents):
         subagents = [*subagents, _disabled_general_purpose()]
 

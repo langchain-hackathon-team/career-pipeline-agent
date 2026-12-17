@@ -24,14 +24,14 @@ class EvidenceRequired(AgentMiddleware):
         return None
 
 
-def _event_sender(draft_paths: list[str]) -> str | None:
+def _event_sender(draft_paths: list[str], workspace=None) -> str | None:
     """초안 경로(/drafts/<event-id>/...)의 원문 이벤트 inbox/<event-id>.md 의 보낸 사람. 못 읽으면 None."""
     for p in draft_paths:
         m = _DRAFT_EVENT.match(p)
         if not m:
             continue
         try:
-            ev, _, _ = checks.read_event(f"inbox/{m.group(1)}.md")
+            ev, _, _ = checks.read_event(f"inbox/{m.group(1)}.md", workspace)
         except (ValueError, FileNotFoundError, OSError, TypeError, KeyError):
             return None
         return ev.sender
@@ -45,13 +45,17 @@ class RecipientFromEvent(AgentMiddleware):
     수신자를 비워 둔 일정 조율 초안(slots 있음)은 sender로 채운다.
     """
 
+    def __init__(self, workspace=None):
+        super().__init__()
+        self.workspace = workspace  # CPA-54: 서브에이전트 backend와 같은 폴더
+
     def after_agent(self, state, runtime):
         report = state.get("structured_response")
         if not isinstance(report, DraftReport) or report.status != "OK":
             return None
         if not report.recipient and not report.slots:
             return None
-        sender = _event_sender(report.draft_paths)
+        sender = _event_sender(report.draft_paths, self.workspace)
         if not sender:
             return {"structured_response": report.model_copy(update={
                 "status": "NEED_INFO", "reason": "회신 수신자를 원문 메일에서 확인하지 못함"})}
@@ -101,25 +105,25 @@ def _fallback(candidates, n=3):
     return picked
 
 
-def _other_company_names(exclude_slug: str) -> list[str]:
+def _other_company_names(exclude_slug: str, workspace=None) -> list[str]:
     from wsformat.load import load_companies
     from rules import workspace as wsf
 
     names = []
-    for slug, c in load_companies(wsf.root()).items():
+    for slug, c in load_companies(wsf.root(workspace)).items():
         if slug != exclude_slug:
             names += [c.company.name, slug]
     return [n for n in names if n]
 
 
-def _draft_files(paths):
+def _draft_files(paths, workspace=None):
     from rules import workspace as wsf
 
     out = []
     for p in paths:
         rel = wsf.rel(p)
         if rel.startswith("drafts/"):
-            f = wsf.resolve(rel)
+            f = wsf.resolve(rel, workspace)
             if f.is_file():
                 out.append(f)
     return out
@@ -133,6 +137,10 @@ class ScheduleGuard(AgentMiddleware):
     - 초안의 {{SLOTS}} 자리에 대체 일시 목록을 코드가 채운다. 본문의 다른 시각 표기는 허용하지 않는다
     - 초안·slots에 다른 회사 이름·slug가 있으면 NEED_INFO
     """
+
+    def __init__(self, workspace=None):
+        super().__init__()
+        self.workspace = workspace  # CPA-54: writer가 초안을 쓴 폴더와 같아야 한다
 
     def after_agent(self, state, runtime):
         from rules import schedule
@@ -158,7 +166,8 @@ class ScheduleGuard(AgentMiddleware):
             minutes = schedule._minutes(result.proposed.start, result.proposed.end)
             try:
                 proposed = [schedule.Slot(_date(s.date), s.start, s.end) for s in slots]
-                problems = schedule.validate_slots(proposed, minutes, result.today, result.exclude_company)
+                problems = schedule.validate_slots(proposed, minutes, result.today, result.exclude_company,
+                                                   workspace=self.workspace)
             except ValueError as e:
                 problems = [f"형식 오류: {e}"]
             if problems:
@@ -169,7 +178,7 @@ class ScheduleGuard(AgentMiddleware):
                          for s in picked]
                 notes.append("대체 일시 검증 실패로 코드가 후보를 다시 고름: " + "; ".join(problems))
 
-        files = _draft_files(report.draft_paths)
+        files = _draft_files(report.draft_paths, self.workspace)
         if slots:
             lines = "\n".join(_slot_line(schedule.Slot(_date(s.date), s.start, s.end)) for s in slots)
             for f in files:
@@ -179,7 +188,7 @@ class ScheduleGuard(AgentMiddleware):
 
         allowed = {result.proposed.start, result.proposed.end}
         allowed |= {t for s in slots for t in (s.start, s.end)}
-        others = _other_company_names(result.exclude_company)
+        others = _other_company_names(result.exclude_company, self.workspace)
         for f in files:
             text = f.read_text(encoding="utf-8")
             bad = sorted({f"{int(h):02d}:{m}" for h, m in _TIME.findall(text)} - allowed)
@@ -253,6 +262,10 @@ class FitScore(AgentMiddleware):
     - 요건이 하나도 없으면 NEED_INFO
     """
 
+    def __init__(self, workspace=None):
+        super().__init__()
+        self.workspace = workspace  # CPA-54: jd-analyst backend와 같은 폴더
+
     def after_agent(self, state, runtime):
         from rules import workspace as wsf
         from rules.schemas import Evidence
@@ -266,8 +279,8 @@ class FitScore(AgentMiddleware):
             return {"structured_response": report.model_copy(update={
                 "status": "NEED_INFO", "reason": "공고에서 요건을 찾지 못함", "score": 0, "missing": []})}
         try:
-            jd = _norm(wsf.resolve(wsf.rel(report.job_path)).read_text(encoding="utf-8"))
-            resume = _norm(wsf.resolve("my/resume.md").read_text(encoding="utf-8"))
+            jd = _norm(wsf.resolve(wsf.rel(report.job_path), self.workspace).read_text(encoding="utf-8"))
+            resume = _norm(wsf.resolve("my/resume.md", self.workspace).read_text(encoding="utf-8"))
         except (OSError, ValueError) as e:
             return {"structured_response": report.model_copy(update={
                 "status": "NEED_INFO", "reason": f"공고·이력서를 읽지 못함: {e}"})}
@@ -283,7 +296,7 @@ class FitScore(AgentMiddleware):
                 notes.append(f"{it.id}: 근거 줄이 이력서에 없음")
             items.append(fixed)
 
-        weights = fit_weights()
+        weights = fit_weights(self.workspace)
         evidence = list(report.evidence) + [
             Evidence(path=wsf.rel(report.job_path), excerpt=f"원문 대조로 none 처리: {n}") for n in notes]
         return {"structured_response": report.model_copy(update={

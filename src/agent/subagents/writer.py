@@ -6,7 +6,7 @@ from agent import prompts
 from .common import DRAFTS_ONLY, SONNET, resolve_model, structured
 from .hooks import EvidenceRequired, RecipientFromEvent, ScheduleGuard
 from .reports import DraftReport
-from .tools import check_schedule
+from .tools import make_tools
 
 NAME = "writer"
 DEFAULT_MODEL = SONNET  # 데모 녹화 때 SUBAGENT_MODEL_WRITER로 Opus 5.5
@@ -16,17 +16,18 @@ DESCRIPTION = prompts.WRITER_DESCRIPTION
 SYSTEM_PROMPT = prompts.WRITER_PROMPT
 
 
-def spec() -> dict:
+def spec(workspace=None, tools: dict | None = None) -> dict:
+    tools = tools or make_tools(workspace)
     model = resolve_model(NAME, DEFAULT_MODEL)
     return {
         "name": NAME,
         "description": DESCRIPTION,
         "system_prompt": SYSTEM_PROMPT,
         "model": model,
-        "tools": [check_schedule],
+        "tools": [tools["check_schedule"]],
         "skills": ["/skills/interview-prep/"],
         "permissions": DRAFTS_ONLY,
         # 수신자 대조(E12)와 근거 확인. 두 훅은 서로 독립이라 실행 순서와 무관하다
-        "middleware": [ScheduleGuard(), RecipientFromEvent(), EvidenceRequired()],
+        "middleware": [ScheduleGuard(workspace), RecipientFromEvent(workspace), EvidenceRequired()],
         "response_format": structured(model, DraftReport),
     }

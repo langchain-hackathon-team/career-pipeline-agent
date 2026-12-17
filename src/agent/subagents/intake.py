@@ -19,7 +19,7 @@ DESCRIPTION = prompts.INTAKE_DESCRIPTION
 SYSTEM_PROMPT = prompts.INTAKE_PROMPT
 
 
-def spec() -> dict:
+def spec(workspace=None, tools: dict | None = None) -> dict:
     model = resolve_model(NAME, DEFAULT_MODEL)
     return {
         "name": NAME,

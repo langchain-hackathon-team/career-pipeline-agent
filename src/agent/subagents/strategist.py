@@ -6,7 +6,7 @@ from agent import prompts
 from .common import READ_ONLY, SONNET, resolve_model, structured
 from .hooks import EvidenceRequired, PaceFromTool
 from .reports import StrategyReport
-from .tools import compute_pace_tool
+from .tools import make_tools
 
 NAME = "strategist"
 DEFAULT_MODEL = SONNET
@@ -16,14 +16,15 @@ DESCRIPTION = prompts.STRATEGIST_DESCRIPTION
 SYSTEM_PROMPT = prompts.STRATEGIST_PROMPT
 
 
-def spec() -> dict:
+def spec(workspace=None, tools: dict | None = None) -> dict:
+    tools = tools or make_tools(workspace)
     model = resolve_model(NAME, DEFAULT_MODEL)
     return {
         "name": NAME,
         "description": DESCRIPTION,
         "system_prompt": SYSTEM_PROMPT,
         "model": model,
-        "tools": [compute_pace_tool],
+        "tools": [tools["compute_pace_tool"]],
         "skills": ["/skills/hiring-timeline/", "/skills/pace-strategy/"],
         "permissions": READ_ONLY,
         "middleware": [PaceFromTool(), EvidenceRequired()],

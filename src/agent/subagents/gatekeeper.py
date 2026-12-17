@@ -8,7 +8,7 @@ from langchain_core.messages import ToolMessage
 
 from .common import HAIKU, READ_ONLY, resolve_model
 from .reports import GateReport, require_evidence
-from .tools import run_gate
+from .tools import make_tools
 
 NAME = "gatekeeper"
 DEFAULT_MODEL = HAIKU
@@ -37,13 +37,14 @@ class GateResultFromTool(AgentMiddleware):
             status="NEED_INFO", reason="run_gate가 호출되지 않았거나 결과를 읽지 못함", blocked=False)}
 
 
-def spec() -> dict:
+def spec(workspace=None, tools: dict | None = None) -> dict:
+    tools = tools or make_tools(workspace)
     return {
         "name": NAME,
         "description": DESCRIPTION,
         "system_prompt": SYSTEM_PROMPT,
         "model": resolve_model(NAME, DEFAULT_MODEL),
-        "tools": [run_gate],
+        "tools": [tools["run_gate"]],
         "permissions": READ_ONLY,
         # response_format 대신 훅이 structured_response를 채운다 (모델 출력 토큰도 줄어듦)
         "middleware": [GateResultFromTool()],

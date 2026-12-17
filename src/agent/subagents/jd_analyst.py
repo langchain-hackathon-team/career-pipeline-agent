@@ -18,7 +18,7 @@ DESCRIPTION = prompts.JD_ANALYST_DESCRIPTION
 SYSTEM_PROMPT = prompts.JD_ANALYST_PROMPT
 
 
-def spec() -> dict:
+def spec(workspace=None, tools: dict | None = None) -> dict:
     model = resolve_model(NAME, DEFAULT_MODEL)
     return {
         "name": NAME,
@@ -28,6 +28,6 @@ def spec() -> dict:
         "tools": [],  # 파일 읽기는 기본 도구. 요건 분할은 LLM이 한다(JD 형식 무관)
         "skills": ["/skills/fit-scoring/"],
         "permissions": READ_ONLY,
-        "middleware": [FitScore(), EvidenceRequired()],
+        "middleware": [FitScore(workspace), EvidenceRequired()],
         "response_format": structured(model, FitReport),
     }
