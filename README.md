@@ -94,7 +94,21 @@ python -m ingest 이력서.docx --text-only               # 모델 없이 추출
 
 구글이 일시 오류(네트워크, 5xx, 토큰 만료)를 내면 실행을 거부하지 않고 승인 대기를 유지하므로, 문제를 고친 뒤 같은 승인을 다시 보내면 됩니다(한 번만 반영). 연동을 끄면(`CALENDAR_SYNC=`) md만으로 계속할 수 있습니다. 사용자가 구글 캘린더에 직접 넣은 일정은 아직 여력·충돌 판단에 들어가지 않습니다.
 
-실행 방법(이벤트 재생, 화면)은 구현이 끝나면 이 자리에 적습니다.
+### 실행 방법 (이벤트 재생)
+
+1. 설치: `pip install -c requirements.lock.txt -e ".[dev,app]"` (위 "시작하기")
+2. `.env`: `.env.example`을 복사해 `ANTHROPIC_API_KEY`를 넣습니다. `AGENT_MODEL`을 비우면 `anthropic:claude-sonnet-5-5`
+3. inbox 이벤트 재생: 예제 데이터는 2026-12-14 주 기준이라 기준일을 꼭 넣습니다. `.env`는 자동으로 읽습니다(`--env`로 경로 지정)
+
+```bash
+python -m agent.replay --workspace workspace --today 2026-12-14            # 승인 요청은 모두 승인
+python -m agent.replay --workspace workspace --today 2026-12-14 --reject "직접 할게요"
+python -m agent.scenarios --env .env                                        # 회귀 시나리오 E01–E14 일괄 채점
+```
+
+   - 이벤트마다 `logs/decisions.jsonl`(판단 로그), `logs/runs/<이벤트 id>.md`(계획·서브에이전트·근거·승인 실행 기록), `outbox/actions.jsonl`(모의 실행)이 남습니다
+   - 같은 원문은 에이전트를 부르지 않고 침묵합니다. 모델 오류가 나면 그 이벤트만 보류(DEFER)로 남고 다음날 다시 처리합니다
+4. 화면: `streamlit run app/streamlit_app.py` (화면 PR이 main에 들어간 뒤)
 
 ## 협업 규칙
 

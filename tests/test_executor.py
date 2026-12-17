@@ -207,3 +207,45 @@ def test_event_message_today():
     assert EVENT_MESSAGE.format(path="/inbox/e07.md")  # 기존 호출(세션)은 그대로 동작
     msg = EVENT_MESSAGE_TODAY.format(path="/inbox/e07.md", today="2026-12-14")
     assert msg.endswith("오늘 날짜: 2026-12-14") and "/inbox/e07.md" in msg
+
+
+# ---------- CPA-72 D-5: 면접 시간 변경 (일정 교체) ----------
+
+def _interview(day, start, end, **extra):
+    return _req("add_calendar_event", {"date": day, "kind": "interview", "company": "core-works",
+                                       "title": "코어웍스 1차 면접", "start": start, "end": end, **extra})
+
+
+def test_replace_same_day_time_change(ws):
+    executor.apply("e07", [_interview("2026-12-18", "14:00", "15:00")], [{"type": "approve"}], workspace=ws, today=TODAY)
+    (ws / "inbox" / "e15.md").write_text((ws / "inbox" / "e07.md").read_text(encoding="utf-8"), encoding="utf-8")
+    req = _interview("2026-12-18", "16:00", "17:00", replaces_date="2026-12-18")
+    _, res = executor.apply("e15", [req], [{"type": "approve"}], workspace=ws, today=TODAY)
+    assert res[0]["status"] == "executed" and "14:00~15:00 → 2026-12-18 16:00~17:00" in res[0]["detail"]
+    items = read_frontmatter(ws / "calendar" / "2026-W51.md")[0]["items"]
+    assert [(i["date"], i["start"]) for i in items] == [("2026-12-18", "16:00")]
+    assert _outbox(ws)[-1]["replaces"]["start"] == "14:00"
+
+
+def test_replace_moves_to_another_week_and_deletes_google_copy(ws):
+    from agent import calendar_sync as cs
+
+    client = cs.FakeCalendarClient()
+    executor.apply("e07", [_interview("2026-12-18", "14:00", "15:00")], [{"type": "approve"}], workspace=ws,
+                   today=TODAY, calendar=client)
+    assert len(client.events) == 1
+    (ws / "inbox" / "e15.md").write_text((ws / "inbox" / "e07.md").read_text(encoding="utf-8"), encoding="utf-8")
+    req = _interview("2026-12-22", "10:00", "11:00", replaces_date="2026-12-18")
+    _, res = executor.apply("e15", [req], [{"type": "approve"}], workspace=ws, today=TODAY, calendar=client)
+    assert res[0]["status"] == "executed"
+    assert read_frontmatter(ws / "calendar" / "2026-W51.md")[0]["items"] == []
+    assert [i["date"] for i in read_frontmatter(ws / "calendar" / "2026-W52.md")[0]["items"]] == ["2026-12-22"]
+    live = [e["start"]["dateTime"][:10] for e in client.events.values() if e.get("status") != "cancelled"]
+    assert live == ["2026-12-22"] and "delete" in client.calls                                  # 옛 사본은 취소됨
+
+
+def test_replace_without_existing_item_is_refused(ws):
+    req = _interview("2026-12-18", "16:00", "17:00", replaces_date="2026-12-17")
+    _, res = executor.apply("e07", [req], [{"type": "approve"}], workspace=ws, today=TODAY)
+    assert res[0]["status"] == "refused" and "바꿀 기존 일정이 없습니다" in res[0]["detail"]
+    assert not (ws / "calendar" / "2026-W51.md").exists()
