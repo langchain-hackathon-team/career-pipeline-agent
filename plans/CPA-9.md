@@ -59,3 +59,18 @@ Option A. 세 실패 모두 지시문에 조건이 없어서 생겼고, 승인 �
 Option A (지시문·도구 설명만). 2026-12-17, 임도유 선택. PR #24 위에 쌓음(같은 파일을 고치므로 #24 먼저 병합)
 
 ## Result
+실제 모델(Sonnet 5.5), 합친 상태(#24·#13·#25·#26·#27·#29 + 이 브랜치), `python -m agent.scenarios`
+
+| 지표 | baseline (12/16) | after (12/17, 1차 전체) |
+| --- | --- | --- |
+| decision | 13/14 | 13/14 |
+| rule | 13/14 | 12/14 |
+| requests | 10/14 | 12/14 |
+| executed | 12/14 | 12/14 |
+
+- 고쳐짐: E01·E03(새 공고에 submit_application 안 함), E14(SILENT USER_REJECTED)
+- E13: 1차에서 하루 종일 블록(노바데이터 과제 마무리)을 충돌로 안 보고 ACT FIT → "하루 종일 비워 둔 일정과 겹치면 충돌" 한 줄 추가 후 재실행에서 ACT SCHEDULE_CONFLICT, send_reply만, 대체 일시 12/21~23, 초안에 다른 회사·과제 언급 없음
+- E09·E12: 유지(완료 기준 충족)
+- E11: 두 번 모두 DEFER. 원인은 지시문이 아니라 strategist 출력 검사(`subagents/hooks.py`): advice에 퍼센트(경과율 등)를 쓰면 NEED_INFO가 되고, 메인은 규칙대로 DEFER. 12/16 실행에서는 통과 → 모델 출력에 따라 흔들림. 담당: 서브에이전트(전민기)
+- E13·E14 반영 뒤 예상 전체: decision 13/14, rule 13/14, requests 13/14, executed 13/14 (E11 제외 전부 일치)
+- 결과 파일: scratchpad cpa9-runs/20261217-094144(전체), 20261217-095305(E11·E13 재실행)
