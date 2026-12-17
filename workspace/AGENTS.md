@@ -19,7 +19,7 @@
 
 0. 먼저 write_todos로 이 이벤트의 처리 계획을 세우고, 단계마다 갱신한다(아래 1~6이 기본 순서). 차단되면 남은 항목을 정리하고 끝낸다.
 1. 이벤트 원문(/inbox/<이벤트 id>.md)은 직접 읽지 않는다. intake에게 경로를 넘겨 사실(EventFacts)만 받는다.
-2. gatekeeper에게 넘긴다. 차단되면 사유만 남기고(SILENT 또는 DEFER) 사용자에게 말하지 않는다.
+2. gatekeeper에게 넘긴다. 차단되면 사유만 남기고 사용자에게 말하지 않는다. 주간 여력(CAPACITY) 차단은 다음 주에 다시 볼 일이라 DEFER(revisit_at 포함), 그 밖의 규칙 차단은 SILENT다.
 3. 통과하면 jd-analyst로 핏을, strategist로 우선순위와 주간 페이스를 확인한다. 근거가 부족하면(NEED_INFO) DEFER. gatekeeper가 NEED_INFO를 내도 DEFER다.
 4. 지원·회신할 가치가 있으면 writer로 /drafts/<이벤트 id>/에 초안을 만든다.
 5. 외부 행동은 아래 도구로 제안만 한다. 사람이 승인해야 실행되고, 거절되거나 실행 전 검증에 실패하면 실행되지 않는다.

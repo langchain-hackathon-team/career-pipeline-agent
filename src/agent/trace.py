@@ -105,6 +105,12 @@ def _report_status(content: str) -> str | None:
     return None
 
 
+def _abs(path: str) -> str:
+    """workspace 기준 경로를 에이전트가 보는 /로 시작하는 경로로 맞춘다 (drafts/e07/reply.md → /drafts/e07/reply.md)."""
+    path = path.removeprefix("workspace/")
+    return path if path.startswith("/") else "/" + path
+
+
 def _unique(items: list[str]) -> list[str]:
     return list(dict.fromkeys(items))
 
@@ -118,8 +124,12 @@ def _decision(state: dict) -> dict[str, Any] | None:
     return dict(response) if isinstance(response, dict) else None
 
 
-def summarize(state: dict, event_id: str) -> RunTrace:
-    """에이전트 상태(invoke 결과 또는 get_state().values)에서 실행 기록을 만든다."""
+def summarize(state: dict, event_id: str, workspace: Path | str | None = None) -> RunTrace:
+    """에이전트 상태(invoke 결과 또는 get_state().values)에서 실행 기록을 만든다.
+
+    초안은 메인이 직접 쓴 파일, Decision.draft_paths, workspace를 주면 drafts/<event-id>/ 아래 파일까지 모은다
+    (보통 초안은 writer 서브에이전트가 써서 메인 메시지에는 안 남는다).
+    """
     messages = state.get("messages") or []
     results: dict[str, Any] = {}
     for message in messages:
@@ -158,6 +168,13 @@ def summarize(state: dict, event_id: str) -> RunTrace:
     if not plans and state.get("todos"):
         plans.append([TodoItem.model_validate(t) for t in state["todos"]])
 
+    decision = _decision(state)
+    drafts += [_abs(p) for p in (decision or {}).get("draft_paths") or []]
+    if workspace is not None:
+        folder = Path(workspace) / "drafts" / event_id
+        if folder.is_dir():
+            drafts += [f"/drafts/{event_id}/{f.relative_to(folder).as_posix()}" for f in sorted(folder.rglob("*")) if f.is_file()]
+
     files_read = _unique([p for p in files_read if p])
     skills = [p for p in files_read if p.startswith("/skills/")]
     drafts = _unique([p for p in drafts if p])
@@ -171,7 +188,7 @@ def summarize(state: dict, event_id: str) -> RunTrace:
         drafts=drafts,
         subagents=subagents,
         approvals=approvals,
-        decision=_decision(state),
+        decision=decision,
         usage=HarnessUsage(
             planning_updates=len(plans),
             files_read=len(files_read),
@@ -219,11 +236,13 @@ def render_markdown(trace: RunTrace) -> str:
         f"| memory | {', '.join(trace.memory)} |",
         "",
     ]
+    mark = {"completed": "x", "in_progress": "~", "pending": " "}
     if trace.plans:
-        lines += ["## 최종 계획", ""]
-        mark = {"completed": "x", "in_progress": "~", "pending": " "}
-        lines += [f"- [{mark[t.status]}] {t.content}" for t in trace.plans[-1]]
-        lines.append("")
+        # 처음 세운 계획과 마지막 상태. 모델이 끝난 항목을 지우고 다시 쓰는 경우가 있어 둘 다 보여 준다
+        lines += ["## 처음 계획", ""] + [f"- [{mark[t.status]}] {t.content}" for t in trace.plans[0]] + [""]
+        if len(trace.plans) > 1:
+            lines += [f"## 마지막 계획 (갱신 {len(trace.plans)}회)", ""]
+            lines += [f"- [{mark[t.status]}] {t.content}" for t in trace.plans[-1]] + [""]
     if trace.subagents:
         lines += ["## 서브에이전트", ""]
         lines += [f"- {s.name}: {s.status or '-'} — {s.task}" for s in trace.subagents]

@@ -95,9 +95,9 @@ def _run(tmp_path, decision):
     config = _config("t1")
     first = agent.invoke({"messages": [{"role": "user", "content": "새 이벤트: /inbox/e99.md"}]}, config)
     assert first.get("__interrupt__"), "send_reply는 승인 전에 멈춰야 한다"
-    paused = summarize(agent.get_state(config).values, "e99")
+    paused = summarize(agent.get_state(config).values, "e99", ws)
     agent.invoke(Command(resume={"decisions": [decision]}), config)
-    return ws, paused, summarize(agent.get_state(config).values, "e99")
+    return ws, paused, summarize(agent.get_state(config).values, "e99", ws)
 
 
 def test_trace_records_planning_filesystem_and_approval(tmp_path):
@@ -155,4 +155,21 @@ def test_write_trace_saves_json_and_markdown(tmp_path):
     assert json.loads(path.read_text(encoding="utf-8"))["usage"]["drafts_written"] == 1
     md = path.with_suffix(".md").read_text(encoding="utf-8")
     assert "플래닝 (write_todos) | 계획 갱신 2회" in md
+    assert "## 처음 계획" in md and "- [~] 공고 읽기" in md
     assert "- [x] 회신 승인 요청 (send_reply)" in md
+
+
+def test_drafts_from_writer_and_decision(tmp_path):
+    """writer 서브에이전트가 쓴 초안은 메인 메시지에 없으므로 Decision.draft_paths와 drafts 폴더에서 모은다."""
+    from rules.schemas import Decision
+
+    (tmp_path / "drafts" / "e07").mkdir(parents=True)
+    (tmp_path / "drafts" / "e07" / "reply.md").write_text("회신", encoding="utf-8")
+    (tmp_path / "drafts" / "e07" / "interview-prep.md").write_text("준비", encoding="utf-8")
+    state = {"messages": [], "structured_response": Decision.model_validate({
+        "decision": "ACT", "rule": "FIT", "summary": "면접 회신", "evidence": [],
+        "draft_paths": ["drafts/e07/reply.md"],
+    })}
+    trace = summarize(state, "e07", tmp_path)
+    assert trace.drafts == ["/drafts/e07/reply.md", "/drafts/e07/interview-prep.md"]
+    assert summarize(state, "e07").drafts == ["/drafts/e07/reply.md"]

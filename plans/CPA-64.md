@@ -70,3 +70,18 @@ Option B. 지금 빠져 있는 플래닝을 실제로 켜고, 세 기능을 쓴 
 Option B (하네스 기능을 켜고 코드가 기록). 2026-12-17, 임도유 선택. PR 1(플래닝 + 실행 기록)은 main에서, PR 2(inbox 정리)는 #27·#29 머지 뒤
 
 ## Result
+PR 1 (이 PR): 플래닝 켜기 + 실행 기록
+- `src/agent/build.py`: `TodoListMiddleware(system_prompt=prompts.PLANNING_PROMPT)`를 메인에만 붙임(`planning=False`로 끌 수 있음). 메인 도구에 `write_todos`가 생김
+- `src/agent/prompts.py` `PLANNING_PROMPT`: 기본 프롬프트("간단한 일에는 쓰지 말 것") 대신 이벤트마다 먼저 계획, 단계마다 갱신, 차단되면 정리
+- `workspace/AGENTS.md`: 0단계(계획) 추가. 실제 모델 실행에서 E06이 CAPACITY 차단을 SILENT로 끝내서, 2단계에 "CAPACITY 차단은 DEFER(revisit_at), 그 밖의 차단은 SILENT"(docs/subagents-spec.md 대응표와 같음)를 적음
+- `src/agent/trace.py`: 상태 → `RunTrace`(계획 스냅숏, 읽은 파일, 탐색, 스킬, 초안, 서브에이전트와 status, 승인 결과, Decision, 하네스 기능별 횟수), `render_markdown`, `write_trace`(logs/runs/<event-id>.json·.md). 초안은 writer가 쓰므로 Decision.draft_paths와 drafts/<event-id>/ 폴더에서도 모음
+- 테스트: `tests/test_trace.py` 7개. 전체 단위 테스트 통과
+
+실제 모델 (Sonnet 5.5, 2026-12-17, 이 브랜치 + #13·#25·#29 합친 임시 폴더, 재생 중 매 단계 write_trace를 부르는 임시 패치)
+- E01–E14 전체: decision 13/14, rule 14/14, requests 14/14, executed 14/14 (baseline 13/13/13/13). 틀린 하나는 E06(SILENT CAPACITY, 기대 DEFER) → AGENTS.md 2단계 수정 뒤 E06·E07·E13 재실행 3/3 맞음. 합치면 14/14
+- 14개 모두 write_todos로 계획을 세움(이벤트당 1~3회 갱신). 다만 단계마다 갱신하라는 지시를 다 따르지는 않음(E07 재실행은 처음 계획 1회만)
+- 소요 시간: 14개 약 12분(baseline 약 13분). 예상했던 20~30% 증가는 보이지 않음
+- 실행 기록 예: E07 → 서브에이전트 6회(intake·gatekeeper·jd-analyst·strategist·writer·intake), 읽은 파일 2개, 초안 2개, 승인 2건 실행
+- 참고: `.env`의 LangSmith 키로 업로드가 401(Unauthorized)로 실패. 판단에는 영향 없음 → CPA-31(LangSmith 연결) 확인 필요
+
+남은 것 (PR 2, #27·#29 머지 뒤): 재생에서 이벤트마다 `write_trace` 호출, 새 공고 jobs/ 등록·지원 단계 갱신, inbox 일괄 처리 요약, 시나리오 비교표에 하네스 사용 열
