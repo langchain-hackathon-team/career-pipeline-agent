@@ -143,8 +143,9 @@ def run_all(root, script, judge_=None, ids=None):
 
 # ---------- dataset ----------
 
-# Outcome of the four rule functions for each step; None = passes on to the agent's judgment
-GATE = {"1-1": "TIMELINE", "2-1": "CAPACITY", "4-1": "COOLDOWN", "4-2": "CLOSED", "4-3": "COOLDOWN", "5-1": "CLOSED", "5-2": "DUPLICATE"}
+# Outcome of the rule functions (run_gate) for each step; None = passes on to the agent's judgment
+GATE = {"1-1": "TIMELINE", "2-1": "CAPACITY", "4-1": "COOLDOWN", "4-2": "CLOSED", "4-3": "COOLDOWN", "5-1": "CLOSED", "5-2": "DUPLICATE",
+        "5-3": "USER_REJECTED"}    # CPA-80: 거절한 공고의 마감 알림
 
 
 @pytest.mark.parametrize("sid", dataset.scenario_ids())

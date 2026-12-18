@@ -1,5 +1,5 @@
 """에이전트·서브에이전트 시스템 프롬프트와 description의 단일 출처 (CLAUDE.md "프롬프트 단일 출처").
-변경: 2026-12-18 CPA-44 공통 가드레일(GUARDRAILS)을 서브에이전트 프롬프트 끝에 붙임
+변경: 2026-12-18 CPA-80 run_gate에 거절 기록 검사 추가(gatekeeper·run_gate 설명 2곳)
 
 코드 파일에는 프롬프트 문자열을 직접 쓰지 않고 여기 상수를 참조한다.
 스킬 본문(workspace/skills/*/SKILL.md)과 구조화 출력 Field(description=...)는 예외.
@@ -40,7 +40,7 @@ INTAKE_PROMPT = """너는 접수 담당이다. 이벤트 파일 하나를 읽고
 # ---- gatekeeper ----
 
 GATEKEEPER_DESCRIPTION = (
-    'intake가 정리한 이벤트가 침묵 규칙(중복·쿨타임·전형 기간·주간 여력)에 막히는지 검사해 GateReport를 돌려준다. intake 다음, 다른 서브에이전트보다 먼저 호출한다. task에 event_path, company_slug, job_id, 오늘 날짜와 새 공고면 EventFacts의 deadline·process_weeks·company_type을 넣는다.'
+    'intake가 정리한 이벤트가 침묵 규칙(중복·거절 기록·쿨타임·전형 기간·주간 여력)에 막히는지 검사해 GateReport를 돌려준다. intake 다음, 다른 서브에이전트보다 먼저 호출한다. task에 event_path, company_slug, job_id, 오늘 날짜와 새 공고면 EventFacts의 deadline·process_weeks·company_type을 넣는다.'
 )
 
 GATEKEEPER_PROMPT = """너는 문지기다. task에 적힌 값으로 run_gate를 정확히 한 번 호출하고 끝낸다.
@@ -141,7 +141,7 @@ WRITER_PROMPT = """너는 초안 담당이다. task에 적힌 이벤트의 초�
 
 # ---- 서브에이전트 도구 설명 (모델이 읽는 툴 명세) ----
 
-RUN_GATE_TOOL = """새 이벤트가 침묵 규칙(중복·쿨타임·전형 기간·주간 여력)에 막히는지 한 번에 검사한다.
+RUN_GATE_TOOL = """새 이벤트가 침묵 규칙(중복·거절 기록·쿨타임·전형 기간·주간 여력)에 막히는지 한 번에 검사한다.
 
 event_path: /inbox/ 이벤트 경로. company_slug: /companies/ 폴더 이름(모르면 "").
 job_id: 기존 공고 id(새 공고면 ""). today: YYYY-MM-DD.

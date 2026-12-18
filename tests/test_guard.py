@@ -100,6 +100,30 @@ def test_blocked_gate_refuses_later_delegation(events):
         assert "2027-04-20" in out[name] and "companies/hanbit-pay/company.md" in out[name]
 
 
+def test_rejected_job_reminder_stops_before_fit_analysis(events):
+    # CPA-80 (eval S5 5-3): 거절한 공고의 마감 알림은 gate가 USER_REJECTED로 막아 jd-analyst(→ 요건 부족 NEED_INFO)까지 가지 않는다
+    from datetime import date
+
+    from conftest import add_job
+
+    add_job(events, "orion-si", "ai-engineer", role="AI Engineer", deadline="2026-12-19", process_weeks=4, name="오리온SI", type="mid")
+    _inbox(events, "s53", {"kind": "job", "received": T, "company": "오리온SI", "title": "[오리온SI] AI Engineer"})
+    record_rejection(events, "orion-job", "add_calendar_event",
+                     {"company": "orion-si", "date": "2026-12-17", "kind": "prep", "title": "오리온SI AI Engineer 지원 준비"},
+                     "이 공고는 다시 제안하지 마세요", date(2026, 12, 13))
+    gk = _gate_call("s53", slug="orion-si", job="ai-engineer")
+    main = [
+        AIMessage(content="", tool_calls=[_task("gatekeeper", "m1")]),
+        AIMessage(content="", tool_calls=[_task("jd-analyst", "m2"), _task("strategist", "m3")]),
+        AIMessage(content="끝"),
+    ]
+    out = _task_out(_run(events, gk, main, "s53"))
+    assert '"blocked":true' in out["gatekeeper"] and '"rule":"USER_REJECTED"' in out["gatekeeper"]
+    for name in ("jd-analyst", "strategist"):
+        assert out[name].startswith("위임 생략: gatekeeper 차단(USER_REJECTED)")
+        assert "이 공고는 다시 제안하지 마세요" in out[name] and "my/rejections.md" in out[name]
+
+
 def test_delegation_before_gate_is_refused(events):
     main = [AIMessage(content="", tool_calls=[_task("writer", "m1")]), AIMessage(content="끝")]
     out = _task_out(_run(events, _gate_call("e01"), main, "e01"))

@@ -7,7 +7,7 @@
 ## 원칙
 
 1. 이벤트 원문(`/inbox/*.md`)은 intake만 읽는다. 외부 행동 도구를 가진 메인은 원문 대신 `EventFacts`를 본다(E12).
-2. 정답이 하나인 판정은 코드가 한다. 침묵 규칙 4개는 `run_gate`가 순서대로 실행하고, gatekeeper의 최종 출력은 훅이 도구 결과에서 그대로 옮긴다.
+2. 정답이 하나인 판정은 코드가 한다. 침묵 규칙 5개(중복·닫힘 → 거절 기록 → 쿨타임 → 전형 기간 → 주간 여력, 거절 기록은 CPA-80)는 `run_gate`가 순서대로 실행하고, gatekeeper의 최종 출력은 훅이 도구 결과에서 그대로 옮긴다.
 3. 모든 서브에이전트는 `tools`를 명시한다. 비워 두면 메인의 도구(`send_reply` 등)를 물려받기 때문이다.
 4. 쓰기는 writer의 `/drafts/**`뿐이다. 나머지는 쓰기 전부 금지(`permissions`).
 5. 결과는 `reports.py`의 Report로 돌아온다. 근거가 부족하면 `status="NEED_INFO"`, 메인은 이를 `Decision.decision="DEFER"`로 옮긴다.

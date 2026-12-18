@@ -68,19 +68,23 @@ def _timeline_step(event_path, company_slug, job_id, today, deadline, process_we
 def gate(event_path: str, company_slug: str, job_id: str, today: str, *,
          deadline: str = "", process_weeks: int | None = None, company_type: str = "",
          workspace=None) -> GateReport:
-    """침묵 규칙 4개를 정해진 순서로 실행하고 처음 막힌 규칙에서 멈춘다. LLM 없이 결정적으로 돈다.
+    """침묵 규칙 5개를 정해진 순서로 실행하고 처음 막힌 규칙에서 멈춘다. LLM 없이 결정적으로 돈다.
 
-    순서: 중복·닫힘 → 쿨타임 → 전형 기간 → 이번 주 여력 (CPA-40 판정 순서).
+    순서: 중복·닫힘 → 거절 기록 → 쿨타임 → 전형 기간 → 이번 주 여력 (CPA-40 판정 순서).
+    - 거절 기록(CPA-80)은 공고 이벤트(kind: job)만 본다. 여력이 찬 주에도 DEFER로 다시 떠오르지 않게 여력보다 앞에 둔다.
+      메일의 거절 기록(재안내 등)은 메인 LLM이 /my/rejections.md로 판단한다.
     - 진행 중 전형 회사의 메일은 새 지원 판단이 아니므로 쿨타임·전형 기간을 건너뛴다(면접 메일을 마감 지남으로 침묵하지 않게).
     - 새 공고(job_id 없음)는 deadline·process_weeks·company_type으로 전형 기간을 본다.
     - 입력이 비어 실행할 수 없는 규칙은 skipped에 남긴다.
     - 규칙의 입력 오류와 미구현(NotImplementedError)은 NEED_INFO로 돌려 메인이 DEFER하게 한다.
     """
     ongoing = _ongoing_mail(event_path, workspace)
+    is_job = bool(event_path) and _is_job_event(event_path, workspace)
     t_args, t_kwargs, t_ready, t_why = _timeline_step(
         event_path, company_slug, job_id, today, deadline, process_weeks, company_type, workspace)
     steps = [
         ("check_duplicate", (event_path,), {}, bool(event_path), "이벤트 경로 없음"),
+        ("check_rejected", (event_path,), {}, is_job, "공고가 아닌 이벤트(메일의 거절 기록은 검사하지 않음)" if event_path else "이벤트 경로 없음"),
         ("check_cooldown", (company_slug, today), {}, bool(company_slug) and not ongoing,
          "진행 중 전형 메일" if ongoing else "회사 폴더를 찾지 못함"),
         ("check_timeline", t_args, t_kwargs, t_ready and not ongoing, "진행 중 전형 메일" if ongoing else t_why),

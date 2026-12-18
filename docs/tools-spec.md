@@ -12,6 +12,7 @@
 | 함수 | 인자 | 반환 | 부르는 곳 |
 | --- | --- | --- | --- |
 | `checks.check_duplicate` | `event_path` | `GateResult` (DUPLICATE·CLOSED) | `run_gate` |
+| `checks.check_rejected` | `event_path` | `GateResult` (USER_REJECTED) | `run_gate` (공고 이벤트만, CPA-80) |
 | `checks.check_cooldown` | `company, today` | `GateResult` (COOLDOWN) | `run_gate` |
 | `checks.check_timeline` | `job_id, today, *, deadline, process_weeks, company_type` | `GateResult` (TIMELINE·CLOSED) | `run_gate` |
 | `checks.check_capacity` | `today, event_path=None` | `GateResult` (CAPACITY) | `run_gate` |
@@ -35,7 +36,8 @@
 | `check_schedule` | writer | `event_path, date, start, end, today` | conflict, conflicts(다른 회사 이름 가림), prep_hours_before/after, minutes, candidates | `prompts.CHECK_SCHEDULE_TOOL` |
 | `compute_pace_tool` | strategist | `today, company_slug="", job_id=""` | pace_verdict, weeks_left, process_weeks, elapsed_ratio, in_progress, total_needed, remaining, weekly_needed(계산 불가면 null), weekly_capacity, target_role, adjacent_roles | `prompts.COMPUTE_PACE_TOOL` |
 
-- `run_gate` 순서는 중복·닫힘 → 쿨타임 → 전형 기간 → 이번 주 여력이고, 처음 막힌 규칙에서 멈춘다.
+- `run_gate` 순서는 중복·닫힘 → 거절 기록 → 쿨타임 → 전형 기간 → 이번 주 여력이고, 처음 막힌 규칙에서 멈춘다.
+  - 거절 기록(`check_rejected`)은 공고 이벤트(kind: job)만 본다. 거절한 공고가 다른 이벤트로 다시 오면 `USER_REJECTED`로 막는다.
   - 진행 중 전형 회사의 메일은 쿨타임·전형 기간을 건너뛴다.
   - 새 공고(job_id 없음)는 deadline·process_weeks·company_type으로 전형 기간을 본다.
 - 입력 오류: `run_gate`는 `GateReport(status="NEED_INFO")`를, 나머지 둘은 `{"error": "입력 오류: ..."}`를 돌려준다.

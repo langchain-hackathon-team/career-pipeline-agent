@@ -10,10 +10,12 @@ import os
 import re
 from datetime import date
 from pathlib import Path
+from typing import NamedTuple
 
 from wsformat.load import read_frontmatter
 
 DEFAULT_WORKSPACE = Path(__file__).resolve().parents[2] / "workspace"
+REJECTIONS = "my/rejections.md"
 
 
 def root(workspace: str | Path | None = None) -> Path:
@@ -82,3 +84,47 @@ def body_hash(body: str) -> str:
 def content_hash(p: Path) -> str:
     """frontmatter 를 뺀 본문의 해시. 처리된 메일의 source_hash 와 같은 방식(read_frontmatter 본문)."""
     return body_hash(read_frontmatter(p)[1])
+
+
+class Rejection(NamedTuple):
+    """my/rejections.md 표의 한 행: | 날짜 | 이벤트 | 거절한 행동 | 사유 |"""
+
+    date: date
+    event: str          # 이벤트 id ('inbox/e07.md'로 적힌 행도 'e07')
+    action: str         # 도구 이름 (add_calendar_event · submit_application ...)
+    args: dict | None   # 행동 인자(JSON). 사람이 손으로 적어 JSON 이 아닌 행은 None
+    reason: str         # 사용자가 적은 사유 원문
+
+
+def event_id(s: str) -> str:
+    """'inbox/e07.md'·'/inbox/e07.md'·'e07' → 'e07'."""
+    return re.sub(r"^inbox/|\.md$", "", rel(s))
+
+
+def rejections(workspace=None) -> list[Rejection]:
+    """my/rejections.md 표를 읽는다(쓰는 쪽: agent.executor.record_rejection). 파일이 없으면 빈 목록.
+
+    날짜 칸이 YYYY-MM-DD 가 아닌 줄(제목·구분선·설명)은 건너뛴다.
+    """
+    p = resolve(REJECTIONS, workspace)
+    if not p.is_file():
+        return []
+    out: list[Rejection] = []
+    for line in p.read_text(encoding="utf-8").splitlines():
+        if not line.lstrip().startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 3 or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", cells[0]):
+            continue
+        try:
+            day = date.fromisoformat(cells[0])
+        except ValueError:
+            continue
+        name, _, raw = cells[2].partition(" ")
+        try:
+            args = json.loads(raw) if raw.strip() else None
+        except json.JSONDecodeError:
+            args = None
+        out.append(Rejection(day, event_id(cells[1]), name, args if isinstance(args, dict) else None,
+                             cells[3] if len(cells) > 3 else ""))
+    return out
