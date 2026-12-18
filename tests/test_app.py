@@ -318,3 +318,11 @@ def test_badge_attention_for_exhausted_revisits():
     assert B.badge_of(row, {"DEFER": "보류"}).startswith("⚠️ 처리 실패")
     assert B.badge_of(row, {"DEFER": "보류"}, {"x"}) == "⚠️ 확인 필요"
     assert B.DemoBackend().attention() == []
+
+
+def test_error_text_hides_traceback_and_explains():
+    auth = TypeError("Anthropic authentication failed: no API key or authorization credentials were provided.\nTraceback ...")
+    assert "ANTHROPIC_API_KEY" in B.error_text(auth) and "Traceback" not in B.error_text(auth)
+    assert "잠시 뒤" in B.error_text(RuntimeError("Error code: 529 overloaded"))
+    other = B.error_text(KeyError("x"))
+    assert other.startswith("판단 중 오류가 났어요(KeyError)") and "다시 판단" in other

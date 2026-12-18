@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from backend import (ACTION_LABEL, ARG_LABEL, REJECT_REASONS, RULE_HELP, RULE_LABEL, DemoBackend, LocalBackend,  # noqa: E402
-                     action_rows, all_decisions, approval_text, badge_of, event_id_of, fields_to_decisions, reason_of,
+                     action_rows, all_decisions, approval_text, badge_of, error_text, event_id_of, fields_to_decisions, reason_of,
                      result_parts, sender_of, silence_rows, subject_of)
 
 try:  # CPA-56: 구글 캘린더 일시 오류. 승인 대기는 그대로 남고, 같은 결정을 다시 보내도 안전하다
@@ -154,6 +154,8 @@ def run(fn, *args):
         flash("warning", f"구글 캘린더에 잠시 연결할 수 없어요. 승인은 그대로 남아 있으니 잠시 후 같은 결정을 다시 보내 주세요. ({e})")
     except (ValueError, FileExistsError, RuntimeError) as e:
         flash("error", str(e).splitlines()[0])
+    except Exception as e:  # noqa: BLE001  모델 키·네트워크 등 예상 못 한 오류도 화면은 유지하고 안내만
+        flash("error", error_text(e))
     return None
 
 

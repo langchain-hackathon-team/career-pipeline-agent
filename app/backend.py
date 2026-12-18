@@ -383,6 +383,17 @@ def fields_to_decisions(approvals: list[dict], picks: dict[int, str], fields: di
     return out
 
 
+def error_text(e: BaseException) -> str:
+    """에이전트 호출 중 예상 못 한 오류 → 화면 안내 한 줄. 파이썬 오류 전체(traceback)는 화면에 띄우지 않는다."""
+    first = (str(e).splitlines() or [""])[0]
+    low = first.lower()
+    if "authentication" in low or "api key" in low or "api_key" in low or "401" in low:
+        return "모델 키를 찾지 못했어요. 저장소 루트 .env 의 ANTHROPIC_API_KEY 를 확인해 주세요. 메일은 '다시 판단'에 남아 있어요."
+    if "rate" in low and "limit" in low or "429" in low or "overloaded" in low or "529" in low:
+        return "모델이 잠시 바빠요. 잠시 뒤 '다시 판단'을 눌러 주세요."
+    return f"판단 중 오류가 났어요({type(e).__name__}). 메일은 '다시 판단'에 남아 있어요. {first[:200]}".strip()
+
+
 def result_parts(row: dict, outbox: list[dict]) -> tuple[str, str, str, str]:
     """승인 로그 한 줄 → (배지 글자, 배지 클래스, 문장, 구글 캘린더 링크)."""
     label = ACTION_LABEL.get(row.get("action"), row.get("action", ""))
