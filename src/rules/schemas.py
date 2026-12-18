@@ -12,7 +12,6 @@ Rule = Literal[
     "INSUFFICIENT_EVIDENCE", "USER_REJECTED", "NO_CHANGE",
 ]
 ACT_RULES = ("FIT", "STRATEGY_SHIFT", "SCHEDULE_CONFLICT")
-REASON_MAX = 120
 
 
 class Evidence(BaseModel):
@@ -28,8 +27,7 @@ class Decision(BaseModel):
     """
     decision: Literal["ACT", "DEFER", "SILENT"]
     rule: Rule = Field(description="판정 사유 코드(항상 필수). ACT면 FIT·STRATEGY_SHIFT·SCHEDULE_CONFLICT 중 하나")
-    reason: str = Field("", max_length=REASON_MAX,
-                        description=f"사용자에게 보여 줄 사유 한두 문장({REASON_MAX}자 이내). 예: '이번 주 3/3이라 12/21(월)에 다시 볼게요'")
+    reason: str = Field("", description="사용자에게 보여 줄 짧은 사유 한두 문장. 예: '이번 주 3/3이라 12/21(월)에 다시 볼게요'")
     summary: str = Field(description="판단 과정의 상세 설명(내부·로그용)")
     evidence: list[Evidence]
     draft_paths: list[str] = []     # workspace/drafts/ 아래 만든 파일

@@ -47,7 +47,7 @@ def test_strategy_shift_card_sentence_rules():
         assert "2개로 줄이고" in text
     for text in (prompts.PROPOSE_GOAL_CHANGE, agents):  # 옮기는 쪽: 다시 쓰지 않는다
         assert all(k in text for k in ("그대로 옮긴다", "%로 바꿔 쓰지 않는다", "서류 통과", "겹치는 기술 2개")), text
-    assert "advice가 120자를 넘으면 기술 이름만 줄이고" in agents
+    assert "(120자 이내)" not in agents and "advice가 120자를" not in agents   # CPA-97: reason 길이 제한 삭제
     # 메인이 페이스 문장을 다시 조립하라는 옛 STRATEGY_SHIFT 지시는 교체됐다 (두 지시가 겹치지 않게)
     assert "STRATEGY_SHIFT이거나 너무 늦을" not in agents
     assert "days_left" in prompts.COMPUTE_PACE_TOOL

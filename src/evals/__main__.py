@@ -53,7 +53,8 @@ def main(argv: list[str] | None = None) -> int:
             ap.error(f"없는 시나리오: {', '.join(sorted(unknown))}")
         if a.k < 1:
             ap.error("-k는 1 이상이어야 합니다")
-        root = Path(a.out) / datetime.now().strftime("%Y%m%d-%H%M%S")
+        # pid keeps two runs started in the same second apart (CPA-100)
+        root = Path(a.out) / f"{datetime.now():%Y%m%d-%H%M%S}-{os.getpid()}"
         # Long-run scenarios are not in the LangSmith dataset (no rubric), so they always run locally
         if a.local or any(dataset.is_longrun(s) for s in ids):
             from .record import run_scenario

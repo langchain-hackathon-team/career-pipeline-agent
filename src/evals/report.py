@@ -124,7 +124,18 @@ def build(root: Path) -> dict:
             "quality": {k: round(mean(v), 2) for k, v in sorted(quality.items())}, "review": review, "errors": errors,
             "usage": {"llm_calls": sum(r["llm_calls"] for r in all_rows), "tokens": sum(r["tokens"] for r in all_rows),
                       "seconds": round(sum(r["seconds"] for r in all_rows), 1)},
+            "act_main": act_main([r for v in steps.values() for r, _ in v]),
             "longrun": longrun(long_rows)}
+
+
+def act_main(rows: list[dict]) -> dict:
+    """Average input of main-agent calls in steps whose actual decision is ACT (CPA-92 metric, CPA-100).
+
+    Uses the decision the agent made, not the expected one, so a step the agent got wrong still counts as it ran.
+    """
+    inputs = [c["input"] for r in rows if (r.get("decision") or {}).get("decision") == "ACT"
+              for c in r.get("calls", []) if c["agent"] == "main"]
+    return {"avg": round(mean(inputs)) if inputs else None, "calls": len(inputs)}
 
 
 def _workspace(snap: Path) -> dict:
@@ -172,7 +183,7 @@ def longrun(rows: list[tuple[dict, Path]]) -> dict | None:
 
     first, last = week(table[:7]), week(table[-7:])
     change = (last - first) / first if first and last else None
-    return {"days": table, "peak": {"input": peak[0], "agent": peak[1], "date": peak[2]},
+    return {"days": table, "peak": {"input": peak[0], "agent": peak[1], "date": peak[2]}, "act_main": act_main([r for r, _ in rows]),
             "slope_per_day": slope, "first_week_avg": first, "last_week_avg": last,
             "change": None if change is None else round(change, 3),
             "flat": None if change is None else abs(change) <= FLAT}
@@ -239,6 +250,7 @@ def _longrun_md(lr: dict) -> list[str]:
     p = lr["peak"]
     lines = ["", "## 장기 운용 문맥 (CPA-89)", "",
              f"- 호출당 최대 입력 토큰: {_num(p['input'])} ({p['date']}, {p['agent']})",
+             f"- ACT 이벤트 메인 호출당 평균 입력: {_num(lr['act_main']['avg'])} ({lr['act_main']['calls']}회, 실제 판정 ACT 기준)",
              f"- 날짜별 평균 입력 토큰 기울기: {_num(lr['slope_per_day'])} 토큰/일",
              f"- 첫 7일 평균 {_num(lr['first_week_avg'])} → 마지막 7일 평균 {_num(lr['last_week_avg'])} ({change}): "
              f"**{verdict}** (±{FLAT:.0%} 이내면 평평함)", "",
@@ -263,6 +275,9 @@ def markdown(rep: dict) -> str:
         if rows:
             lines += ["", f"## {title}", ""] + [f"- {r}" for r in rows]
     u = rep["usage"]
+    if rep["scenarios"]:
+        am = rep["act_main"]
+        lines += ["", f"ACT 이벤트 메인 호출당 평균 입력: {_num(am['avg'])} ({am['calls']}회, 실제 판정 ACT 기준)"]
     lines += ["", f"에이전트 LLM 호출 {u['llm_calls']}건, 토큰 {u['tokens']:,}, 실행 시간 합계 {u['seconds']}초"]
     return "\n".join(lines) + "\n"
 

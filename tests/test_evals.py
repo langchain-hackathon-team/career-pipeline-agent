@@ -487,3 +487,40 @@ def test_longrun_report_shows_growth_and_flat(tmp_path):
     flat = tmp_path / "flat"
     _long_record(flat, [[1000, 1010] for _ in range(30)], [0] * 30)
     assert report.build(flat)["longrun"]["flat"] is True
+
+
+def test_runs_started_in_the_same_second_get_separate_folders(tmp_path, monkeypatch):
+    import evals.__main__ as cli
+    from datetime import datetime
+
+    monkeypatch.setattr(cli, "datetime", SimpleNamespace(now=lambda: datetime(2026, 12, 18, 20, 50, 58)))
+    monkeypatch.setattr(cli.report, "score_run", lambda out, judge: None)
+    monkeypatch.setattr(cli.report, "runs", lambda root: [])
+    made = []
+    monkeypatch.setattr("evals.record.run_scenario", lambda sid, out: made.append(out))
+    for pid in (111, 222):
+        monkeypatch.setattr(cli.os, "getpid", lambda pid=pid: pid)
+        with pytest.raises(SystemExit):    # no scored runs: stops right after the run loop
+            cli.main(["run", "S4", "-k", "1", "--local", "--no-judge", "--out", str(tmp_path)])
+    assert [p.relative_to(tmp_path).parts[0] for p in made] == ["20261218-205058-111", "20261218-205058-222"]
+
+
+def test_act_main_average_counts_only_main_calls_of_actual_act_steps():
+    rows = [{"decision": {"decision": "ACT"}, "calls": [{"agent": "main", "input": 100}, {"agent": "writer", "input": 900},
+                                                        {"agent": "main", "input": 300}]},
+            {"decision": {"decision": "SILENT"}, "calls": [{"agent": "main", "input": 5000}]},
+            {"decision": None, "calls": [{"agent": "main", "input": 7000}]},    # crashed step
+            {"decision": {"decision": "ACT"}}]                                  # old record without calls
+    assert report.act_main(rows) == {"avg": 200, "calls": 2}
+    assert report.act_main([]) == {"avg": None, "calls": 0}
+
+
+def test_other_company_judge_reads_drafts_only():
+    """S2-5: the user-facing summary may name the clashing schedule; only what goes to the company is judged (CPA-99)."""
+    from evals.record import drafts_text
+
+    row = {"decision": {"decision": "ACT", "reason": "브릿지로직 과제 시간과 겹쳐요"}, "approvals": [],
+           "drafts": {"reply.md": "기존 일정과 겹쳐 참석이 어렵습니다."}}
+    assert "브릿지로직" not in drafts_text(row) and "기존 일정과 겹쳐" in drafts_text(row)
+    assert drafts_text(row | {"decision": {"decision": "SILENT"}}) == ""
+    assert next(i for i in judge.ITEMS["S2"] if i[0] == "S2-5")[4] is drafts_text

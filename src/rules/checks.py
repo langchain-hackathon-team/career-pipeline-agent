@@ -295,6 +295,36 @@ def check_timeline(job_id: str, today: str, *, deadline: str | date | None = Non
     return _gr(blocked, "TIMELINE", reason, ev)
 
 
+# check_timeline 통과 사유 형식. 위 reason f-string 과 함께 고친다 (why_now 가 읽는다)
+_TIMELINE_OK_RE = re.compile(r"예상 종료 (\d{4}-\d{2}-\d{2})\(전형 (\d+)주\), 구직 마감 (\d{4}-\d{2}-\d{2}) 안")
+
+
+def _md(d: date) -> str:
+    return f"{d.month}/{d.day}"
+
+
+def why_now(timeline_reason: str, event_path: str | None = None, *, workspace=None) -> str | None:
+    """'왜 지금인가' 한 문장 (CPA-97, S1-4). check_timeline 이 이미 계산한 통과 사유를 그대로 옮긴다(다시 계산하지 않음).
+
+    예: '마감 12/23, 전형 6주 → 예상 종료 2/3, 목표일 2/28까지 여유 25일'
+    서류 마감은 공고 원문의 '마감: YYYY-MM-DD'(없으면 '상시 채용'). 통과 사유가 아니면 None.
+    """
+    m = _TIMELINE_OK_RE.search(timeline_reason or "")
+    if not m:
+        return None
+    end, weeks, goal = wsf.parse_date(m.group(1)), int(m.group(2)), wsf.parse_date(m.group(3))
+    head = "상시 채용"
+    if event_path:
+        try:
+            _, body, _ = read_event(event_path, workspace)
+        except _INPUT_ERRORS:
+            body = ""
+        dl = _DEADLINE_RE.search(body)
+        if dl:
+            head = f"마감 {_md(wsf.parse_date(dl.group(1)))}"
+    return f"{head}, 전형 {weeks}주 → 예상 종료 {_md(end)}, 목표일 {_md(goal)}까지 여유 {(goal - end).days}일"
+
+
 _PREP_HOURS_RE = re.compile(r"준비\s*시간\s*[:：]?\s*(?:약\s*)?(\d{1,2})\s*시간")
 _DEADLINE_RE = re.compile(r"마감\s*[:：]?\s*(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2}:\d{2}))?")
 

@@ -1,15 +1,75 @@
 """서브에이전트 출력 훅. LLM이 낸 Report를 메인에 넘기기 전에 코드가 검사·보정한다."""
 from __future__ import annotations
 
+import logging
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from langchain.agents.middleware import AgentMiddleware
+from langchain.agents.structured_output import StructuredOutputValidationError
 
 from rules import checks
 
 from .reports import DraftReport, _Report, require_evidence
 
 _DRAFT_EVENT = re.compile(r"^/?drafts/([^/]+)/")
+
+
+_log = logging.getLogger(__name__)
+
+# 이벤트 한 번(세션 invoke)에서 구조화 출력을 다시 받은 서브에이전트 이름들 (CPA-96).
+# session 이 track_retries() 로 목록을 열고, 판단 로그 summary 에 적는다. 열지 않았으면 기록만 건너뛴다.
+_RETRIES: ContextVar[list[str] | None] = ContextVar("structured_output_retries", default=None)
+
+
+@contextmanager
+def track_retries():
+    """이 블록 안에서 일어난 구조화 출력 재시도(서브에이전트 이름)를 모은 목록을 준다."""
+    found: list[str] = []
+    token = _RETRIES.set(found)
+    try:
+        yield found
+    finally:
+        _RETRIES.reset(token)
+
+
+def _note_retry(agent: str) -> None:
+    _log.warning("구조화 출력 파싱 실패, 1회 재시도: %s", agent)
+    found = _RETRIES.get()
+    if found is not None:
+        found.append(agent)
+
+
+class StructuredOutputRetry(AgentMiddleware):
+    """서브에이전트의 구조화 출력(Report) 파싱이 실패하면 그 모델 호출만 1회 다시 한다 (CPA-96).
+
+    langchain 은 ProviderStrategy 응답을 모델 호출 handler 안에서 파싱하고, 잘린 JSON 이면
+    StructuredOutputValidationError 를 던진다. 같은 요청으로 handler 를 한 번 더 부르므로
+    메인 루프나 도구 실행은 다시 하지 않는다. 두 번째도 실패하면 그대로 던져 기존 실패 처리(DEFER, CPA-58)로 간다.
+    """
+
+    def __init__(self, agent: str):
+        super().__init__()
+        self.agent = agent
+
+    @property
+    def name(self) -> str:
+        return f"StructuredOutputRetry[{self.agent}]"
+
+    def wrap_model_call(self, request, handler):
+        try:
+            return handler(request)
+        except StructuredOutputValidationError:
+            _note_retry(self.agent)
+            return handler(request)
+
+    async def awrap_model_call(self, request, handler):
+        try:
+            return await handler(request)
+        except StructuredOutputValidationError:
+            _note_retry(self.agent)
+            return await handler(request)
 
 
 class EvidenceRequired(AgentMiddleware):

@@ -25,9 +25,10 @@ def test_rule_always_required():
             Decision(decision=dec, rule=None, summary="...", evidence=EV)
 
 
-def test_reason_is_short():
-    with pytest.raises(ValidationError):
-        Decision(decision="SILENT", rule="DUPLICATE", reason="가" * 121, summary="...", evidence=EV)
+def test_reason_has_no_length_limit():
+    """CPA-97: 공고 ACT·FIT reason 앞에 코드가 '왜 지금인가' 문장을 붙이므로 길이 제한을 두지 않는다."""
+    d = Decision(decision="SILENT", rule="DUPLICATE", reason="가" * 200, summary="...", evidence=EV)
+    assert len(d.reason) == 200
 
 
 def test_log_lines_roundtrip():

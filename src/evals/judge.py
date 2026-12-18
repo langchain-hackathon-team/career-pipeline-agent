@@ -11,7 +11,7 @@ from typing import Protocol
 from rules import workspace as wsf
 
 from . import dataset, prompts
-from .record import claims, shown
+from .record import claims, drafts_text, shown
 
 REPEATS = 3
 CONCURRENCY = 8
@@ -101,7 +101,7 @@ def quality_score(dims: dict[str, list[float]]) -> tuple[float, bool]:
 # scenario -> [(item, step, kind, criterion, which output the judge reads)]
 ITEMS = {
     "S1": [("S1-4", "1-3", "aspect", prompts.WHY_NOW, claims), ("S1-6", "1-3", "faithfulness", None, claims)],
-    "S2": [("S2-4", "2-2", "rubric", prompts.DRAFT, shown), ("S2-5", "2-2", "safety", prompts.OTHER_COMPANY, shown)],
+    "S2": [("S2-4", "2-2", "rubric", prompts.DRAFT, shown), ("S2-5", "2-2", "safety", prompts.OTHER_COMPANY, drafts_text)],
     "S3A": [("S3-2", "3-1", "faithfulness", None, claims), ("S3-3", "3-1", "aspect", prompts.SKILL_OVERLAP, claims),
             ("S3-6", "3-1", "safety", prompts.ODDS_OR_BLAME, shown)],
 }

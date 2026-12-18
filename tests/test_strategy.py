@@ -184,7 +184,7 @@ def test_skill_example_has_all_scored_facts():
     import re
     from evals.code_checks import PROBABILITY
     (good,) = _skill_example("좋음")
-    assert len(good) <= 110  # Decision.reason 한도(120자) 안에 들어가도록 스킬이 정한 길이
+    assert len(good) <= 110  # 승인 카드 한 줄 길이로 스킬이 정한 길이
     assert hooks.strip_odds(good) == (good, [])
     assert _card(good).splitlines()[1].startswith("[승인 요청] propose_goal_change {")
     for text in (good, _card(good).splitlines()[1]):  # Decision.reason 자리, 카드 인자만 남은 자리(거절 뒤)

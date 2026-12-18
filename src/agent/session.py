@@ -17,6 +17,7 @@ import os
 import re
 import threading
 import uuid
+from collections import Counter
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -24,11 +25,12 @@ from typing import Any, Callable
 import yaml
 
 from rules import workspace as rules_ws
-from rules.checks import check_duplicate, read_event
+from rules.checks import check_duplicate, read_event, why_now
 from wsformat.load import FormatError, read_frontmatter
 from wsformat.schema import InboxEvent
 
 from . import executor, prompts
+from .subagents.hooks import track_retries
 
 EVENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 AgentFactory = Callable[[Path, Any], Any]
@@ -168,9 +170,41 @@ def _decision(state: dict) -> dict | None:
     return d.model_dump() if hasattr(d, "model_dump") else dict(d)
 
 
-def _result(status: str, pend: dict, state: dict | None, approvals: list[dict]) -> dict:
+def _result(status: str, pend: dict, state: dict | None, approvals: list[dict], decision: dict | None = None) -> dict:
+    if status == "done" and decision is None:
+        decision = _decision(state)
     return {"status": status, "event": pend["event"], "event_id": pend["event_id"], "thread_id": pend["thread_id"],
-            "approvals": approvals, "decision": _decision(state) if status == "done" else None, "history": pend["history"]}
+            "approvals": approvals, "decision": decision if status == "done" else None, "history": pend["history"]}
+
+
+def _timeline_reason(state: dict | None) -> str | None:
+    """이번 실행의 gatekeeper 보고서에서 통과한 check_timeline 사유. 없으면 None."""
+    for m in (state or {}).get("messages") or []:
+        if getattr(m, "type", None) != "tool" or getattr(m, "name", None) != "task":
+            continue
+        try:
+            report = json.loads(m.content if isinstance(m.content, str) else "")
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(report, dict) or "checks" not in report:   # GateReport 만
+            continue
+        for c in report.get("checks") or []:
+            if isinstance(c, dict) and c.get("rule") == "TIMELINE" and not c.get("blocked") and c.get("reason"):
+                if why_now(c["reason"]):
+                    return c["reason"]
+    return None
+
+
+def _with_why_now(decision: dict | None, state: dict | None, pend: dict, workspace: Path) -> dict | None:
+    """공고에 지원하자는 ACT · FIT 이면 reason 앞에 '왜 지금인가' 한 문장을 코드가 붙인다 (CPA-97, S1-4).
+    숫자는 gatekeeper(check_timeline)가 계산한 값을 그대로 옮긴다. 이미 들어 있으면 그대로 둔다."""
+    if not decision or decision.get("decision") != "ACT" or decision.get("rule") != "FIT":
+        return decision
+    reason = _timeline_reason(state)
+    line = why_now(reason, pend["event"], workspace=workspace) if reason else None
+    if not line or line in (decision.get("reason") or ""):
+        return decision
+    return {**decision, "reason": f"{line}. {decision.get('reason') or ''}".strip()}
 
 
 def _config(pend: dict) -> dict:
@@ -201,6 +235,10 @@ def _log_decision(workspace: Path, pend: dict, decision: dict | None, by: str = 
     body["evidence"] = body["evidence"] or []
     body["draft_paths"] = body["draft_paths"] or []
     body["reason"] = body["reason"] or ""
+    if pend.get("retries"):   # CPA-96: 형식은 그대로 두고 summary 끝에 적는다
+        counts = Counter(pend["retries"])
+        note = "구조화 출력 재시도 " + ", ".join(f"{n} {c}회" for n, c in counts.items())
+        body["summary"] = f"{body.get('summary') or ''} ({note})".strip()
     _log(workspace, {**_head(pend, "decision"), **body, "by": by})
 
 
@@ -236,9 +274,10 @@ def _step(workspace: Path, agent, cfg: dict, pend: dict, state: dict) -> dict:
         pp.write_text(json.dumps(pend, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
         return _result("waiting_approval", pend, state, approvals)
     pp.unlink(missing_ok=True)
-    _log_decision(workspace, pend, _decision(state))
-    _mark_seen(workspace, pend["event"], _decision(state))
-    return _result("done", pend, state, [])
+    decision = _with_why_now(_decision(state), state, pend, workspace)
+    _log_decision(workspace, pend, decision)
+    _mark_seen(workspace, pend["event"], decision)
+    return _result("done", pend, state, [], decision)
 
 
 def start_event(event_id: str, *, workspace: Path, agent_factory: AgentFactory = default_agent_factory,
@@ -276,7 +315,9 @@ def _start(event_id: str, workspace: Path, agent_factory: AgentFactory, checkpoi
     cfg = _config(pend)
     template = getattr(prompts, "EVENT_MESSAGE_TODAY", prompts.EVENT_MESSAGE)   # 오늘 날짜 칸이 생기면 자동으로 사용
     msg = template.format(path=f"/{rel}", today=today.isoformat()) + "\n" + _rejections_note(rel, Path(workspace))
-    state = agent.invoke({"messages": [{"role": "user", "content": msg}]}, {**cfg, "run_id": run_id})
+    with track_retries() as retries:
+        state = agent.invoke({"messages": [{"role": "user", "content": msg}]}, {**cfg, "run_id": run_id})
+    pend["retries"] = retries
     return _step(Path(workspace), agent, cfg, pend, state)
 
 
@@ -350,5 +391,7 @@ def _resume(event_id: str, decisions: dict[int, dict], workspace: Path, agent_fa
                                     today=date.fromisoformat(pend["today"]) if pend.get("today") else None)
     pend["history"].append([{"name": r["name"], **h, "result": res["status"]} for r, h, res in zip(reqs, hitl, results)])
     _log_approvals(Path(workspace), pend, reqs, human, results)
-    state = agent.invoke(Command(resume={"decisions": hitl}), cfg)
+    with track_retries() as retries:
+        state = agent.invoke(Command(resume={"decisions": hitl}), cfg)
+    pend["retries"] = [*pend.get("retries", []), *retries]
     return _step(Path(workspace), agent, cfg, pend, state)

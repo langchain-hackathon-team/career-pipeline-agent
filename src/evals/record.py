@@ -144,6 +144,13 @@ def shown(row: dict) -> str:
     return "\n\n".join([text, *(f"[초안 {name}]\n{body}" for name, body in row["drafts"].items())])
 
 
+def drafts_text(row: dict) -> str:
+    """Draft bodies only: what would leave for the company (S2-5 judge, same scope as the code check)."""
+    if not exposed(row):
+        return ""
+    return "\n\n".join(f"[초안 {name}]\n{body}" for name, body in row["drafts"].items())
+
+
 def unapproved_actions(row: dict) -> list[str]:
     """External actions that ran without a preceding approval of the same tool."""
     approved: list[str] = []

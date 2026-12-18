@@ -5,7 +5,7 @@ from agent import prompts
 from agent.guard import WRITER_HIDDEN_TOOLS, ToolFilter
 
 from .common import DRAFTS_ONLY, SONNET, resolve_model, structured
-from .hooks import EvidenceRequired, PrepGuard, RecipientFromEvent, ScheduleGuard
+from .hooks import EvidenceRequired, PrepGuard, RecipientFromEvent, ScheduleGuard, StructuredOutputRetry
 from .reports import DraftReport
 from .tools import make_tools
 
@@ -29,7 +29,7 @@ def spec(workspace=None, tools: dict | None = None) -> dict:
         "skills": ["/skills/interview-prep/"],
         "permissions": DRAFTS_ONLY,
         # 일정 조율 검사·준비 블록 검사(CPA-78)·수신자 대조(E12)·근거 확인. 훅은 서로 독립이라 실행 순서와 무관하다
-        "middleware": [ToolFilter(WRITER_HIDDEN_TOOLS, prompts.SUBAGENT_TOOL_HIDDEN),  # CPA-93
+        "middleware": [StructuredOutputRetry(NAME), ToolFilter(WRITER_HIDDEN_TOOLS, prompts.SUBAGENT_TOOL_HIDDEN),  # CPA-96 retry, CPA-93 filter
                        ScheduleGuard(workspace), PrepGuard(workspace), RecipientFromEvent(workspace),
                        EvidenceRequired()],
         "response_format": structured(model, DraftReport),
