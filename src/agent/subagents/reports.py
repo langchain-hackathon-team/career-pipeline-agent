@@ -138,12 +138,24 @@ class TimeSlot(_Strict):
     why: str = Field(description="이 시간이 가능한 이유 한 줄 (다른 회사 이름·전형은 쓰지 않는다)")
 
 
+class PrepBlock(_Strict):
+    """승인 카드로 제안할 준비 블록 (CPA-78). 빈 구간 계산과 검증은 일정 도구(코드)가 한다."""
+
+    date: str = Field(description="YYYY-MM-DD")
+    start: str = Field(description="시작 HH:MM(24시간, 정시)")
+    end: str = Field(description="끝 HH:MM(24시간, 정시)")
+    replaces_date: str = Field(default="", description="옮기는 기존 준비 일정의 날짜. 코드가 채운다. 빈 문자열을 넣는다")
+
+
 class DraftReport(_Report):
     draft_paths: list[str] = Field(default_factory=list, description="/drafts/<event-id>/ 아래 만든 파일")
     mapping: list[MappingRow] = Field(default_factory=list, description="승인 카드에 보여 줄 요건 반영 표")
     recipient: str = Field(default="", description="회신 받는 사람 주소. 원문 메일의 보낸 사람 그대로. 회신이 아니면 빈 문자열. 코드가 원문과 대조한다")
     slots: list[TimeSlot] = Field(default_factory=list, description="일정 조율 초안일 때 대체 일시 후보 2~3개. 아니면 빈 목록")
     notify_only: bool = Field(default=False, description="초안 없이 알림만 필요한 경우(예: 서류 불합격) true")
+    prep_blocks: list[PrepBlock] = Field(
+        default_factory=list,
+        description="find_prep_slots가 준 빈 구간 안에서 고른 준비 블록. 도구를 부르지 않았으면 빈 목록. 코드가 검증하고, 틀리면 코드가 고른 블록으로 바꾼다")
 
 
 REPORTS = [EventFacts, GateReport, FitReport, StrategyReport, DraftReport]

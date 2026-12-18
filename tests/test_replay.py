@@ -264,3 +264,62 @@ def test_cli_reads_env_file_without_printing(ws, tmp_path, monkeypatch, capsys):
     import os
     assert os.environ.get("CPA72_TEST_VALUE") == "secret-value"
     assert "secret-value" not in capsys.readouterr().out
+
+
+# ---------- CPA-58 재시도 정책 ----------
+
+def _api_error_factory(status: int):
+    """모델 API 가 status 오류를 내는 가짜 에이전트. 세션 쪽에서 감싼 것처럼 RuntimeError 로 한 번 감싼다."""
+    import anthropic
+    import httpx
+
+    def factory(workspace, checkpointer):
+        class Boom:
+            def invoke(self, *a, **k):
+                resp = httpx.Response(status, request=httpx.Request("POST", "https://api.example/v1/messages"))
+                err = anthropic.APIStatusError("api 오류", response=resp, body=None)
+                raise RuntimeError("에이전트 실행 실패") from err
+
+            def get_state(self, cfg):
+                raise RuntimeError("상태 없음")
+        return Boom()
+    return factory
+
+
+def test_permanent_model_error_is_not_revisited_and_needs_attention(ws, capsys, monkeypatch):
+    """413(요청이 너무 큼)은 다음날 다시 해도 같으니 재검토하지 않고 '확인 필요'로 남긴다."""
+    put(ws, "e02", "회신 부탁드립니다.\n")
+    r = replay.handle_event("e02", "2026-12-14", workspace=ws, agent_factory=_api_error_factory(413),
+                            checkpointer=InMemorySaver())
+    assert r["status"] == "error" and r["decision"]["decision"] == "DEFER" and r["decision"]["revisit_at"] is None
+    row = lines(ws, "logs/decisions.jsonl")[-1]
+    assert row["needs_human"] is True and row["by"] == "gate"
+    assert replay.pending_events(ws, "2026-12-30") == []
+    assert replay.needs_attention(ws) == ["e02"]
+    # CLI 도 알려 준다
+    monkeypatch.setattr(replay, "replay_inbox", lambda *a, **k: [])
+    replay.main(["--workspace", str(ws), "--today", "2026-12-15"])
+    assert "확인 필요(자동으로 더 보지 않음): e02" in capsys.readouterr().out
+
+
+def test_global_or_transient_model_error_is_revisited_next_day(ws):
+    """400(지출 한도·설정 불일치)·401(키 문제)·529(과부하)는 전역·일시 원인이 많으니 다음날 다시 본다 (고치면 저절로 풀림)."""
+    put(ws, "e02", "하나\n")
+    put(ws, "e03", "둘\n")
+    put(ws, "e04", "셋\n")
+    for eid, status in (("e02", 400), ("e03", 401), ("e04", 529)):
+        replay.handle_event(eid, "2026-12-14", workspace=ws, agent_factory=_api_error_factory(status),
+                            checkpointer=InMemorySaver())
+    assert all(not x.get("needs_human") for x in lines(ws, "logs/decisions.jsonl"))
+    assert replay.pending_events(ws, "2026-12-15") == ["e02", "e03", "e04"] and replay.needs_attention(ws) == []
+
+
+def test_exhausted_revisits_need_attention_and_new_decision_clears_it(ws, kw):
+    """재검토 상한을 다 쓴 DEFER 는 '확인 필요'. 사람이 다시 판단해 DEFER 가 아니게 되면 목록에서 빠진다."""
+    put(ws, "e06", "defer 이번 주 꽉 참\n")
+    for day in ("2026-12-14", "2026-12-21", "2026-12-28"):
+        replay.replay_inbox(ws, day, **kw)
+    assert replay.revisit_due(ws, "2027-01-31") == [] and replay.needs_attention(ws) == ["e06"]
+    session._log(ws, {"kind": "decision", "ts": "2027-01-02T10:00:00", "event": "inbox/e06.md", "by": "agent",
+                      "decision": "SILENT", "rule": "NO_CHANGE", "revisit_at": None})
+    assert replay.needs_attention(ws) == []

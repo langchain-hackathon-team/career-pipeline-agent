@@ -50,6 +50,9 @@ class DemoBackend:
     def mails_left(self) -> list[dict]:
         return [m for m in DEMO_MAILS if m["id"] not in self.events]
 
+    def attention(self) -> list[dict]:
+        return []   # 데모 판단은 미리 정해져 있어 '확인 필요'가 생기지 않는다
+
     def meta(self, event_id: str) -> dict:
         return self.events.get(event_id, {}).get("meta", {})
 
@@ -157,9 +160,25 @@ class LocalBackend:
         return self._traced(event_id, self.s.start_event(event_id, today=self.today, **self.kw))
 
     def undecided(self) -> list[str]:
-        """inbox 에 들어왔는데 판단 기록도 승인 대기도 없는 메일(판단이 중간에 멈춘 것)."""
+        """inbox 에 들어왔는데 판단 기록도 승인 대기도 없는 메일(판단이 중간에 멈춘 것). '확인 필요'는 attention()."""
         done = {event_id_of(r) for r in self.decisions()} | {p["event_id"] for p in self.pending()}
         return [e for e in self._events() if e not in done]
+
+    def attention(self) -> list[dict]:
+        """자동으로 더 보지 않는 DEFER("확인 필요", CPA-58): 다시 해도 안 되는 오류(needs_human) 또는 재검토 상한 소진.
+        [{"event_id", "cause", "reason"}]. 다시 판단해도 같은 오류가 날 수 있어 멈춘 메일과 따로 보여 준다."""
+        from agent.replay import needs_attention
+
+        waiting = {p["event_id"] for p in self.pending()}
+        last = {event_id_of(r): r for r in self.decisions("decision")}
+        out = []
+        for eid in needs_attention(self.ws):
+            if eid in waiting:
+                continue
+            row = last.get(eid, {})
+            cause = "다시 해도 안 되는 오류" if row.get("needs_human") else "다시 보기 횟수를 다 씀"
+            out.append({"event_id": eid, "cause": cause, "reason": reason_of(row)})
+        return out
 
     def pending(self) -> list[dict]:
         out = self.s.list_pending(self.ws)
@@ -248,8 +267,11 @@ def replaced_text(workspace: Path, args: dict) -> str:
     return ""
 
 
-def badge_of(row: dict, badges: dict[str, str]) -> str:
-    """처리 실패(재생이 남긴 by=gate, INSUFFICIENT_EVIDENCE DEFER)는 보통 보류와 구분해 보여 준다."""
+def badge_of(row: dict, badges: dict[str, str], attention: frozenset[str] | set[str] = frozenset()) -> str:
+    """처리 실패(재생이 남긴 by=gate, INSUFFICIENT_EVIDENCE DEFER)는 보통 보류와 구분해 보여 준다.
+    '확인 필요'(needs_human 이거나 재검토 상한 소진, attention 에 든 이벤트)는 다시 볼 날짜가 없어 따로 표시한다."""
+    if row.get("decision") == "DEFER" and (row.get("needs_human") or event_id_of(row) in attention):
+        return "⚠️ 확인 필요"
     if row.get("by") == "gate" and row.get("rule") == "INSUFFICIENT_EVIDENCE":
         return "⚠️ 처리 실패, 내일 다시 시도"
     return badges.get(row.get("decision"), row.get("decision") or "")
@@ -260,9 +282,25 @@ def args_line(a: dict) -> str:
     return " · ".join(f"{ARG_LABEL.get(k, k)}: {v}" for k, v in (a.get("args") or {}).items())
 
 
-RULE_LABEL = {"DUPLICATE": "중복", "CLOSED": "마감", "COOLDOWN": "쿨다운", "TIMELINE": "일정", "CAPACITY": "수용량",
+RULE_LABEL = {"DUPLICATE": "중복", "CLOSED": "마감", "COOLDOWN": "쿨다운", "TIMELINE": "일정", "CAPACITY": "주간 여력",
               "ROLE_MISMATCH": "직무 불일치", "INSUFFICIENT_EVIDENCE": "근거 부족", "USER_REJECTED": "거절함",
               "NO_CHANGE": "변경 없음", "FIT": "핏", "STRATEGY_SHIFT": "전략 변경", "SCHEDULE_CONFLICT": "일정 충돌"}
+
+
+KIND_LABEL = {"document": "서류", "test": "테스트", "interview": "면접", "prep": "준비", "other": "기타"}
+
+# 침묵 기록 탭의 규칙 설명 상자. AGENTS.md 침묵 규칙 표의 사용자용 한 줄.
+RULE_HELP = {
+    "DUPLICATE": "이미 처리한 메일·공고와 원문이 같아요.",
+    "CLOSED": "마감이 지났거나 채용이 끝났어요.",
+    "COOLDOWN": "최근 떨어진 회사라 다시 지원할 수 있는 날까지 기다려요.",
+    "TIMELINE": "전형이 구직 마감일 안에 끝나지 않아요.",
+    "CAPACITY": "이번 주 지원·면접 한도가 찼어요. 다음 주에 다시 봐요.",
+    "ROLE_MISMATCH": "목표 직무와 달라요. 구직 기간 후반이면 넓히자고 제안해요.",
+    "INSUFFICIENT_EVIDENCE": "판단에 필요한 정보(일시 등)가 아직 없어요. 확정 메일이 오면 다시 봐요.",
+    "USER_REJECTED": "전에 거절하신 제안이라 다시 꺼내지 않아요.",
+    "NO_CHANGE": "이미 캘린더·기록에 반영된 내용이라 할 일이 없어요.",
+}
 
 
 def action_rows(a: dict, meta: dict) -> list[tuple[str, str]]:
@@ -275,7 +313,9 @@ def action_rows(a: dict, meta: dict) -> list[tuple[str, str]]:
     if name == "add_calendar_event":
         span = "~".join(x for x in (g.get("start", ""), g.get("end", "")) if x)
         when = " ".join(x for x in (g.get("date", ""), span) if x) + (f" ~ {g['end_date']}" if g.get("end_date") else "")
-        rows = [("일정", f"{g.get('title', '')} · {when}".strip(" ·")), ("종류", g.get("kind", "")), ("회사", g.get("company", ""))]
+        company = meta.get("company") if g.get("company") and meta.get("company") else g.get("company", "")
+        rows = [("일정", f"{g.get('title', '')} · {when}".strip(" ·")),
+                ("종류", KIND_LABEL.get(g.get("kind", ""), g.get("kind", ""))), ("회사", company)]
         if g.get("replaces_date"):
             rows.append(("바꾸기 전", a.get("replaces") or f"{g['replaces_date']} 기존 일정"))
         return [r for r in rows if r[1]]
@@ -317,6 +357,44 @@ def edited_decisions(approvals: list[dict], picks: dict[int, str], texts: dict[i
             raise ValueError("인자는 JSON 객체여야 해요")
         out[i] = {"type": "approve"} if args == a.get("args", {}) else {"type": "edit", "args": args}
     return out
+
+
+def fields_to_decisions(approvals: list[dict], picks: dict[int, str], fields: dict[int, dict[str, str]],
+                        message: str = "") -> dict[int, dict]:
+    """항목별 입력칸(수정 후 승인) → 결정. 입력은 모두 글자라, 원래 값이 글자가 아니면 JSON 으로 읽는다(틀리면 ValueError)."""
+    out: dict[int, dict] = {}
+    for a in approvals:
+        i = a["index"]
+        if picks.get(i) == "reject":
+            out[i] = {"type": "reject", "message": message or "사용자 거절"}
+            continue
+        orig = a.get("args") or {}
+        args = {}
+        for k, v in orig.items():
+            new = (fields.get(i) or {}).get(k, v if isinstance(v, str) else json.dumps(v, ensure_ascii=False))
+            if isinstance(v, str):
+                args[k] = new
+            else:
+                try:
+                    args[k] = json.loads(new)
+                except json.JSONDecodeError as e:
+                    raise ValueError(f"{ARG_LABEL.get(k, k)} 값을 확인해 주세요") from e
+        out[i] = {"type": "approve"} if args == orig else {"type": "edit", "args": args}
+    return out
+
+
+def result_parts(row: dict, outbox: list[dict]) -> tuple[str, str, str, str]:
+    """승인 로그 한 줄 → (배지 글자, 배지 클래스, 문장, 구글 캘린더 링크)."""
+    label = ACTION_LABEL.get(row.get("action"), row.get("action", ""))
+    res = row.get("result")
+    if res == "rejected":
+        return "거절함", "b-silent", f"{label}: 거절하셨어요. 같은 제안은 다시 하지 않을게요.", ""
+    if res == "refused":
+        return "멈춤", "b-err", f"{label}: 실행 전 확인에서 멈췄어요. {row.get('message', '')}".strip(), ""
+    link = ""
+    if row.get("action") == "add_calendar_event":
+        link = next((o.get("google_link") for o in outbox if o.get("action") == "add_calendar_event" and o.get("google_link")), "")
+    return "실행함", "b-ok", f"{label}: 실행했어요(모의)", link
 
 
 def result_line(row: dict, outbox: list[dict]) -> str:

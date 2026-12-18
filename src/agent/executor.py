@@ -10,6 +10,7 @@
 - approve·edit: 실행 직전 재검증(CPA-40 5·15번) → 통과하면 모의 실행, 실패하면 결정을 reject로 바꿔 재개한다.
   그래서 에이전트의 최종 Decision이 실제 결과와 어긋나지 않는다.
 - reject(사람): 실행하지 않고 my/rejections.md에 한 줄 남긴다. 재검증 실패는 거절 기록에 넣지 않는다.
+- 준비 블록(add_calendar_event kind=prep, CPA-78)은 카드 한 장씩 rules.schedule.validate_block으로 다시 검사한다.
 - 모의 실행: 메일·지원은 outbox/actions.jsonl, 캘린더는 calendar/<YYYY>-W<ww>.md, 지원은 applications/<job-id>.md도 만든다.
   목표 변경(propose_goal_change)은 my/goal.md의 adjacent_roles에 추가한다(기존 값은 유지).
 - 구글 캘린더(CPA-56): CALENDAR_SYNC=google이면 add_calendar_event를 구글 캘린더에도 만든다(agent.calendar_sync).
@@ -251,7 +252,7 @@ def _dispatch(ws: Path, event_id: str, name: str, args: dict, expected: str | No
     if name == "send_reply":
         return _send_reply(ws, event_id, args, expected)
     if name == "add_calendar_event":
-        return _add_calendar_event(ws, event_id, args, cal)
+        return _add_calendar_event(ws, event_id, args, cal, today)
     if name == "propose_goal_change":
         return _propose_goal_change(ws, event_id, args)
     return _submit_application(ws, event_id, args, expected, today)
@@ -276,13 +277,35 @@ def _week_file(ws: Path, d: date) -> tuple[Path, date]:
     return ws / "calendar" / f"{y}-W{w:02d}.md", start
 
 
-def _add_calendar_event(ws: Path, event_id: str, args: dict, cal=lambda: None) -> str:
+def _check_prep(ws: Path, item: CalendarItem, old: CalendarItem | None, today: date) -> None:
+    """준비 블록 카드 한 장의 실행 전 재검증 (CPA-78). 카드에 뜬 뒤 캘린더가 바뀌었거나 시각이 고쳐졌을 수 있다.
+
+    시각 있음·정시·지난 날짜 아님·쉬는 날 아님·기존 일정과 충돌 0건·그날 준비 합계 ≤ daily_hours.
+    이 카드가 교체할 기존 일정(old)은 계산에서 뺀다. 필요 시간 합계는 카드 한 장으로 알 수 없어 보지 않는다.
+    """
+    from rules import schedule
+    from wsformat.load import load_goal
+
+    try:
+        goal = load_goal(ws)
+        entries = schedule.entries_between(item.date, item.date, ws)
+        problems = schedule.validate_block(item.date, item.start, item.end, today, goal, entries,
+                                           ignore=[old] if old is not None else [])
+    except (OSError, ValueError) as e:
+        raise Refused(f"준비 블록을 검사하지 못했습니다: {str(e).splitlines()[0] if str(e) else type(e).__name__}") from e
+    if problems:
+        raise Refused("준비 블록 재검증 실패: " + "; ".join(problems))
+
+
+def _add_calendar_event(ws: Path, event_id: str, args: dict, cal=lambda: None, today: date | None = None) -> str:
     try:
         item = CalendarItem(**{k: args.get(k) for k in ("date", "kind", "company", "title", "start", "end", "end_date")
                                if args.get(k) not in (None, "")})
     except ValueError as e:
         raise Refused(f"일정 형식 오류: {e}") from e
     old = _replaced_item(ws, item, args.get("replaces_date"))      # 일정 교체 (CPA-72 D-5). 없으면 None
+    if item.kind == "prep":                                        # 새 준비 카드만 검사 (CPA-78). 기존 일정은 읽기만 한다
+        _check_prep(ws, item, old[1] if old else None, today or date.today())
     path, start = _week_file(ws, item.date)
     if path.exists():
         meta, body = read_frontmatter(path)
