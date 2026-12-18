@@ -166,6 +166,38 @@ def test_add_calendar_event_bad_time_is_refused(ws):
     assert res[0]["status"] == "refused"
 
 
+def test_document_deadline_with_start_equal_end_is_saved_as_one_time(ws):
+    """CPA-101: 서류 마감을 start=end 로 제안해도 승인하면 그 시각 하나짜리 일정으로 들어간다."""
+    req = _req("add_calendar_event", {"date": "2026-12-24", "kind": "document", "company": "stella-lab",
+                                      "title": "스텔라랩 서류 마감", "start": "18:00", "end": "18:00"})
+    _, res = executor.apply("e01", [req], [{"type": "approve"}], workspace=ws, today=TODAY)
+    assert res[0]["status"] == "executed", res[0]
+    meta, _ = read_frontmatter(ws / "calendar" / "2026-W52.md")
+    item = meta["items"][0]
+    assert item["start"] == "18:00" and "end" not in item
+
+
+def test_edited_card_with_start_equal_end_is_also_saved(ws):
+    req = _req("add_calendar_event", {"date": "2026-12-24", "kind": "document", "company": "stella-lab",
+                                      "title": "서류 마감", "start": "17:00"})
+    edit = {"type": "edit", "edited_action": {"name": "add_calendar_event", "args": {
+        "date": "2026-12-24", "kind": "document", "company": "stella-lab", "title": "서류 마감",
+        "start": "18:00", "end": "18:00"}}}
+    _, res = executor.apply("e01", [req], [edit], workspace=ws, today=TODAY)
+    assert res[0]["status"] == "executed", res[0]
+
+
+def test_prep_block_with_start_equal_end_is_still_refused(ws):
+    """준비 블록은 길이가 있어야 하므로 고치지 않고 거절한다."""
+    assert executor._one_time({"kind": "prep", "start": "10:00", "end": "10:00"})["end"] == "10:00"
+
+
+def test_one_time_leaves_real_ranges_and_multi_day_alone():
+    assert executor._one_time({"kind": "interview", "start": "14:00", "end": "15:00"})["end"] == "15:00"
+    multi = {"kind": "test", "start": "09:00", "end": "09:00", "end_date": "2026-12-19"}
+    assert executor._one_time(multi) == multi
+
+
 @pytest.fixture
 def goal_ws(ws):
     (ws / "my").mkdir(exist_ok=True)

@@ -1,5 +1,5 @@
 """에이전트·서브에이전트 시스템 프롬프트와 description의 단일 출처 (CLAUDE.md "프롬프트 단일 출처").
-변경: 2026-12-18 CPA-92 메인 고정분 축소(메인 memory 틀·숨긴 도구 안내 추가) / 이전: CPA-90 거절 기록을 memory에서 빼고 이벤트 회사의 행만 첫 메시지에(EVENT_REJECTIONS), send_reply·propose_goal_change 설명
+변경: 2026-12-18 CPA-101 add_calendar_event: 서류 마감처럼 시각이 하나뿐이면 start만 넣고 end는 비운다 / 이전: 2026-12-18 CPA-92 메인 고정분 축소(메인 memory 틀·숨긴 도구 안내 추가)
 
 코드 파일에는 프롬프트 문자열을 직접 쓰지 않고 여기 상수를 참조한다.
 스킬 본문(workspace/skills/*/SKILL.md)과 구조화 출력 Field(description=...)는 예외.
@@ -216,7 +216,7 @@ ADD_CALENDAR_EVENT = (
     "일정 조율로 다른 시간을 요청하는 면접, 사용자가 회신을 직접 하겠다고 거절한 일정은 등록하지 않는다. "
     "회사가 이미 등록된 일정의 날짜·시간을 바꿨다고 확정해 알려 오면, replaces_date에 기존 일정 날짜를 넣어 교체를 제안한다(같은 회사·같은 종류 일정을 지우고 새로 넣음).\n"
     "인자: date = YYYY-MM-DD, kind = document|test|interview|prep|other, company = 회사 slug(/companies/ 폴더 이름), title = 짧은 제목, "
-    "start·end = 'HH:MM'(24시간, 원문에 시각이 있을 때만. 준비 블록은 prep_blocks 값), end_date = YYYY-MM-DD(과제 기간처럼 여러 날 일정일 때만), "
+    "start·end = 'HH:MM'(24시간, 원문에 시각이 있을 때만. 준비 블록은 prep_blocks 값. 서류 마감처럼 시각이 하나뿐이면 start만 넣고 end는 비운다), end_date = YYYY-MM-DD(과제 기간처럼 여러 날 일정일 때만), "
     "replaces_date = YYYY-MM-DD(기존 일정을 바꿀 때만: 바꾸기 전 일정의 날짜. 준비 블록은 prep_blocks의 replaces_date가 비어 있지 않을 때만)"
 )
 
