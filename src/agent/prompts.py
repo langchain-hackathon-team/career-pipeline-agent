@@ -1,5 +1,5 @@
 """에이전트·서브에이전트 시스템 프롬프트와 description의 단일 출처 (CLAUDE.md "프롬프트 단일 출처").
-변경: 2026-12-18 CPA-44 공통 가드레일(GUARDRAILS)을 서브에이전트 프롬프트 끝에 붙임
+변경: 2026-12-18 CPA-78 준비 블록: writer가 find_prep_slots 빈 구간에서 prep_blocks를 고르고, 메인이 add_calendar_event(kind=prep)로 제안
 
 코드 파일에는 프롬프트 문자열을 직접 쓰지 않고 여기 상수를 참조한다.
 스킬 본문(workspace/skills/*/SKILL.md)과 구조화 출력 Field(description=...)는 예외.
@@ -107,7 +107,7 @@ STRATEGIST_PROMPT = """너는 전략 담당이다. 구직 마감일까지의 페
 # ---- writer ----
 
 WRITER_DESCRIPTION = (
-    '지원하거나 답하기로 한 이벤트에 대해 /drafts/<event-id>/ 아래 자기소개서·회신·면접 준비 초안을 쓰고 DraftReport를 돌려준다. jd-analyst·strategist 결과를 받은 뒤 호출한다. task에 event-id, 초안 종류, 반영할 요건과 근거를 넣는다.'
+    '지원하거나 답하기로 한 이벤트에 대해 /drafts/<event-id>/ 아래 자기소개서·회신·면접 준비 초안을 쓰고 DraftReport를 돌려준다(준비 블록 prep_blocks 포함). jd-analyst·strategist 결과를 받은 뒤 호출한다. task에 event-id, 초안 종류, 오늘 날짜, 반영할 요건과 근거, 새 공고면 접수 마감일을 넣는다.'
 )
 
 WRITER_PROMPT = """너는 초안 담당이다. task에 적힌 이벤트의 초안만 /drafts/<event-id>/ 아래에 쓴다.
@@ -136,6 +136,12 @@ WRITER_PROMPT = """너는 초안 담당이다. task에 적힌 이벤트의 초�
     조율 사유는 "기존 일정과 겹침" 수준으로만 쓴다.
 - 다른 회사 이름·전형 정보는 초안과 slots에 쓰지 않는다.
 - 초안 없이 알림만 필요하면(예: 서류 불합격) 파일을 만들지 말고 notify_only=true.
+- 준비 블록(prep_blocks)은 find_prep_slots가 준 빈 구간 안에서만 고른다. 캘린더를 직접 읽고 시간을 계산하지 않는다.
+  - 공고 지원: 공고 원문에 예상 준비 시간이 적혀 있을 때만 find_prep_slots를 부른다(hours = 그 시간, until_date = task에 적힌 접수 마감일, until_time = 마감 시각이 있으면 그 시각, 없으면 ""). 원문에 준비 시간이 없으면 부르지 않고 prep_blocks는 빈 목록.
+  - 일정 메일: check_schedule이 conflict=false일 때 find_prep_slots를 부른다(hours = 0, until_date·until_time = 새 면접 날짜·시작 시각). displaced가 비어 있으면 prep_blocks는 빈 목록. 새 준비 일정을 만들지 않고 displaced(옮겨야 하는 기존 준비)만 옮긴다.
+  - 고르는 법: days의 free 구간 안에서 정시 단위로, 하루 한 블록, 날마다 max_hours 이하, 합계는 hours와 같게. /my/preferences.md와 마감까지 남은 날을 보고 고르고, 특별한 이유가 없으면 default_blocks를 그대로 쓴다.
+  - shortage_hours가 0보다 크거나 도구가 error를 주면 prep_blocks는 빈 목록.
+  - 준비 블록의 날짜·시각은 초안 본문에 쓰지 않는다(prep_blocks에만 적는다). replaces_date는 빈 문자열로 둔다(코드가 채운다).
 """ + _COMMON
 
 
@@ -152,6 +158,15 @@ CHECK_SCHEDULE_TOOL = """면접·테스트 일정 제안이 기존 일정과 충
 
 event_path: 일정을 제안한 메일(/inbox/...). date: 제안 날짜 YYYY-MM-DD. start·end: HH:MM(끝을 모르면 "").
 today: YYYY-MM-DD. 결과의 candidates는 모두 충돌 검사를 통과한 시각이다. 이 목록 밖의 시각은 제안하지 않는다.
+"""
+
+FIND_PREP_SLOTS_TOOL = """준비 블록을 둘 수 있는 빈 시간을 계산한다(내일부터 마감·면접 전까지, 쉬는 날 제외, 기존 일정과 겹치지 않는 08~22시).
+
+event_path: 이벤트 경로(/inbox/...). today: YYYY-MM-DD.
+공고: hours = 공고 원문에 적힌 예상 준비 시간(정수, 원문에 없으면 부르지 않는다), until_date = 접수 마감일, until_time = 마감 시각 HH:MM(모르면 "").
+일정 메일: hours = 0, until_date·until_time = 새 면접 날짜와 시작 시각. 그 시각 때문에 옮겨야 하는 기존 준비(displaced)만 다룬다.
+결과: hours(잡을 시간), days(날짜별 빈 구간 free와 그날 한도 max_hours), default_blocks(코드가 고른 블록), shortage_hours(모자란 시간. 0보다 크면 블록을 내지 않는다).
+이 결과 밖의 날짜·시각은 준비 블록으로 쓰지 않는다. 코드가 다시 검증하고, 틀리면 default_blocks로 바꾼다.
 """
 
 COMPUTE_PACE_TOOL = """구직 마감일까지의 페이스를 계산한다: 남은 주, 경과율, 진행 중 지원 수, 필요 지원 수, 주간 목표, 페이스 판정.
@@ -183,13 +198,15 @@ SEND_REPLY = (
 )
 
 ADD_CALENDAR_EVENT = (
-    "서류 마감·테스트·면접 일정을 캘린더에 추가하자고 제안한다. 사람이 승인해야 추가된다. "
+    "서류 마감·테스트·면접 일정과 writer가 낸 준비 블록을 캘린더에 추가하자고 제안한다. 사람이 승인해야 추가된다. "
     "날짜가 원문에 확정돼 있을 때만 부른다(\"추후 안내\"면 부르지 않고 DEFER). "
+    "서류 마감은 kind=document로 넣는다. "
+    "준비 블록은 writer 결과의 prep_blocks가 있을 때만, 블록마다 한 번씩 kind=prep으로 부른다: date·start·end·replaces_date는 prep_blocks 값 그대로 쓰고(시각을 바꾸거나 새로 만들지 않는다), start·end가 반드시 있어야 한다. prep_blocks가 비어 있으면 준비 일정을 제안하지 않는다. "
     "일정 조율로 다른 시간을 요청하는 면접, 사용자가 회신을 직접 하겠다고 거절한 일정은 등록하지 않는다. "
     "회사가 이미 등록된 일정의 날짜·시간을 바꿨다고 확정해 알려 오면, replaces_date에 기존 일정 날짜를 넣어 교체를 제안한다(같은 회사·같은 종류 일정을 지우고 새로 넣음).\n"
     "인자: date = YYYY-MM-DD, kind = document|test|interview|prep|other, company = 회사 slug(/companies/ 폴더 이름), title = 짧은 제목, "
-    "start·end = 'HH:MM'(24시간, 원문에 시각이 있을 때만), end_date = YYYY-MM-DD(과제 기간처럼 여러 날 일정일 때만), "
-    "replaces_date = YYYY-MM-DD(기존 일정을 바꿀 때만: 바꾸기 전 일정의 날짜)"
+    "start·end = 'HH:MM'(24시간, 원문에 시각이 있을 때만. 준비 블록은 prep_blocks 값), end_date = YYYY-MM-DD(과제 기간처럼 여러 날 일정일 때만), "
+    "replaces_date = YYYY-MM-DD(기존 일정을 바꿀 때만: 바꾸기 전 일정의 날짜. 준비 블록은 prep_blocks의 replaces_date가 비어 있지 않을 때만)"
 )
 
 SUBMIT_APPLICATION = (

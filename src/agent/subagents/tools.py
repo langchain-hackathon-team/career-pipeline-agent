@@ -2,7 +2,7 @@
 
 도구는 workspace에 묶어 만든다(CPA-54): make_tools(workspace)가 그 폴더를 읽는 도구를 돌려준다.
 build_agent(workspace=...)로 만든 임시 폴더와 같은 곳을 읽어야 하므로 환경 변수에 기대지 않는다.
-모듈 전역 run_gate·check_schedule·compute_pace_tool은 기본 workspace용(기존 import 호환)이다.
+모듈 전역 run_gate·check_schedule·compute_pace_tool·find_prep_slots는 기본 workspace용(기존 import 호환)이다.
 """
 from __future__ import annotations
 
@@ -144,6 +144,54 @@ def schedule_check(event_path: str, date_: str, start: str, end: str, today: str
     return content, result
 
 
+# ---------- 준비 블록 (CPA-78) ----------
+
+_WEEKDAY_KO = "월화수목금토일"
+
+
+def hours_in_text(text: str, hours: int) -> bool:
+    """공고 원문에 'N시간'(N = hours)이 적혀 있는지. 원문에 없는 준비 시간으로 블록을 만들지 않는다."""
+    import re
+
+    return bool(re.search(rf"(?<![\d.]){hours}\s*(?:시간|h\b|hours?\b)", text, re.IGNORECASE))
+
+
+def prep_slots(event_path: str, hours: int, until_date: str, until_time: str, today: str, workspace=None):
+    """(LLM에 보낼 dict, PrepPlan | None). 입력 오류·근거 없음이면 결과 없이 error만.
+
+    - 공고(kind=job): hours는 공고 원문에 적힌 예상 준비 시간이어야 한다(원문 대조). until = 접수 마감
+    - 메일: 새 면접 시각(until) 때문에 옮겨야 하는 그 회사의 기존 준비만 다룬다. hours는 쓰지 않는다
+    LLM이 보는 값에는 회사 이름·일정 제목이 없다(빈 구간만).
+    """
+    from rules import schedule
+    from rules import workspace as wsf
+
+    try:
+        ev, body, _ = checks.read_event(event_path, workspace)
+        company = checks.find_company(ev.company, workspace)
+        move = ev.kind != "job"
+        if not move:
+            if isinstance(hours, bool) or not isinstance(hours, int):
+                raise ValueError(f"hours 는 정수(시간): {hours!r}")
+            if not hours_in_text(body, hours):
+                raise ValueError(f"공고 원문에 준비 시간 {hours}시간이 적혀 있지 않음. 준비 블록을 내지 않는다")
+        plan = schedule.prep_plan(wsf.parse_date(today), wsf.parse_date(until_date), (until_time or "").strip(),
+                                  hours=0 if move else hours, company=company.slug if company else "",
+                                  move=move, workspace=workspace)
+    except (ValueError, FileNotFoundError, OSError, TypeError, KeyError) as e:
+        return {"error": f"입력 오류: {str(e).splitlines()[0] if str(e) else type(e).__name__}"}, None
+    slot = lambda d, s, e: {"date": str(d), "weekday": _WEEKDAY_KO[d.weekday()], "start": s, "end": e}  # noqa: E731
+    content = {
+        "hours": plan.hours,
+        "shortage_hours": plan.shortage,
+        "displaced": [slot(en.item.date, en.item.start, en.item.end) for en in plan.displaced],
+        "days": [{"date": str(d.date), "weekday": _WEEKDAY_KO[d.date.weekday()], "max_hours": d.cap,
+                  "free": [{"start": a, "end": b} for a, b in d.ranges()]} for d in plan.days] if plan.blocks else [],
+        "default_blocks": [slot(b.date, b.start, b.end) for b in plan.blocks],
+    }
+    return content, plan
+
+
 # ---------- 페이스 계산 (CPA-13) ----------
 
 PACE_DEFAULTS = {"p_document": 0.3, "p_interview": 0.4, "p_final": 0.6}
@@ -271,7 +319,7 @@ def pace_check(today: str, company_slug: str = "", job_id: str = "", process_wee
 # ---------- workspace에 묶인 도구 (CPA-54) ----------
 
 def make_tools(workspace=None) -> dict:
-    """workspace를 읽는 서브에이전트 도구 3개. 모델이 보는 이름·인자·설명은 workspace와 무관하게 같다.
+    """workspace를 읽는 서브에이전트 도구 4개. 모델이 보는 이름·인자·설명은 workspace와 무관하게 같다.
 
     workspace=None이면 rules.workspace.root() 규칙(환경 변수 CPA_WORKSPACE → 저장소 workspace/)을 따른다.
     """
@@ -295,7 +343,13 @@ def make_tools(workspace=None) -> dict:
         content, artifact = pace_check(today, company_slug, job_id, process_weeks, company_type, workspace=workspace)
         return json.dumps(content, ensure_ascii=False), artifact
 
-    return {"run_gate": run_gate, "check_schedule": check_schedule, "compute_pace_tool": compute_pace_tool}
+    @tool("find_prep_slots", response_format="content_and_artifact", description=prompts.FIND_PREP_SLOTS_TOOL)
+    def find_prep_slots(event_path: str, hours: int, until_date: str, until_time: str, today: str):
+        content, plan = prep_slots(event_path, hours, until_date, until_time, today, workspace=workspace)
+        return json.dumps(content, ensure_ascii=False), plan
+
+    return {"run_gate": run_gate, "check_schedule": check_schedule, "compute_pace_tool": compute_pace_tool,
+            "find_prep_slots": find_prep_slots}
 
 
 # 기본 workspace용 (기존 import 호환)
@@ -303,3 +357,4 @@ _DEFAULT_TOOLS = make_tools()
 run_gate = _DEFAULT_TOOLS["run_gate"]
 check_schedule = _DEFAULT_TOOLS["check_schedule"]
 compute_pace_tool = _DEFAULT_TOOLS["compute_pace_tool"]
+find_prep_slots = _DEFAULT_TOOLS["find_prep_slots"]

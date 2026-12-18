@@ -18,6 +18,9 @@
 | `pace.compute_pace` | `weeks_left, process_weeks, p_document, p_interview, p_final, confidence, in_progress, weekly_capacity` | `Pace` (p_offer, total_needed, remaining, usable_weeks, weekly_needed, verdict) | `compute_pace_tool` |
 | `schedule.check` | `day, start, end, today, exclude_company=""` | `ScheduleResult` (conflict, conflicts, 준비 가능 시간 전·후, candidates) | `check_schedule`, writer 훅 |
 | `schedule.validate_slots` | `slots, minutes, today, exclude_company=""` | 통과하지 못한 후보 목록 | writer 훅(ScheduleGuard) |
+| `schedule.prep_plan` | `today, until, until_time="", hours=0, company="", move=False` | `PrepPlan` (hours, days[날짜별 빈 정시 구간·하루 한도], displaced, blocks[코드가 고른 블록], shortage, evidence) | `find_prep_slots`, writer 훅(PrepGuard) (CPA-78) |
+| `schedule.validate_prep` | `blocks, plan` | 통과하지 못한 이유 목록 (빈 구간 밖·쉬는 날·지난 날짜·마감 뒤·하루 한도 초과·같은 날 2개·합계 ≠ 필요 시간) | writer 훅(PrepGuard) |
+| `schedule.validate_block` | `day, start, end, today, goal, entries, ignore=()` | 통과하지 못한 이유 목록 (카드 한 장: 시각 없음·정시 아님·지난 날짜·쉬는 날·충돌·그날 준비 합계 > daily_hours) | executor (`add_calendar_event` kind=prep) |
 
 `GateResult` = `{blocked, rule, reason, evidence}` (`src/rules/schemas.py`, 팀 공통 형식).
 - `reason`은 침묵 기록 화면에 보이는 문장이다.
@@ -33,12 +36,17 @@
 | --- | --- | --- | --- | --- |
 | `run_gate` | gatekeeper | `event_path, company_slug, job_id, today, deadline="", process_weeks=None, company_type=""` | `GateReport` (blocked, rule, checks, skipped, evidence) | `prompts.RUN_GATE_TOOL` |
 | `check_schedule` | writer | `event_path, date, start, end, today` | conflict, conflicts(다른 회사 이름 가림), prep_hours_before/after, minutes, candidates | `prompts.CHECK_SCHEDULE_TOOL` |
+| `find_prep_slots` | writer | `event_path, hours, until_date, until_time, today` | hours, shortage_hours, displaced, days(날짜별 free 구간·max_hours), default_blocks. 회사 이름·일정 제목 없음 | `prompts.FIND_PREP_SLOTS_TOOL` |
 | `compute_pace_tool` | strategist | `today, company_slug="", job_id=""` | pace_verdict, weeks_left, process_weeks, elapsed_ratio, in_progress, total_needed, remaining, weekly_needed(계산 불가면 null), weekly_capacity, target_role, adjacent_roles | `prompts.COMPUTE_PACE_TOOL` |
 
 - `run_gate` 순서는 중복·닫힘 → 쿨타임 → 전형 기간 → 이번 주 여력이고, 처음 막힌 규칙에서 멈춘다.
   - 진행 중 전형 회사의 메일은 쿨타임·전형 기간을 건너뛴다.
   - 새 공고(job_id 없음)는 deadline·process_weeks·company_type으로 전형 기간을 본다.
-- 입력 오류: `run_gate`는 `GateReport(status="NEED_INFO")`를, 나머지 둘은 `{"error": "입력 오류: ..."}`를 돌려준다.
+- 입력 오류: `run_gate`는 `GateReport(status="NEED_INFO")`를, 나머지는 `{"error": "입력 오류: ..."}`를 돌려준다.
+- `find_prep_slots` (CPA-78): 내일부터 마감(메일은 새 면접 시작) 전까지, 쉬는 날을 빼고 기존 일정과 겹치지 않는 08~22시 정시 구간을 준다.
+  - 공고: `hours`가 공고 원문에 "N시간"으로 적혀 있어야 한다(원문 대조, 1~20). 없으면 error → 블록 없음. `until_time`이 비면 마감 당일은 쓰지 않는다.
+  - 메일: `hours`는 쓰지 않는다. 새 면접 시각 뒤까지 이어지는 그 회사의 기존 준비(displaced)만 옮긴다.
+  - `default_blocks`는 코드가 고른 블록이다: 10시 이후를 먼저 채우고(하루 3시간), 모자랄 때만 08~10시, 그래도 모자라면 하루 한도까지. 다 못 잡으면 블록 없이 `shortage_hours`만 준다.
 
 ## 3. 메인 외부 행동 도구 (`src/agent/tools.py`, PR #20 CPA-30)
 
@@ -47,9 +55,10 @@
 | 도구 | 인자 | 실행 전 재검증 (executor) | 모의 실행 | 설명 문구 |
 | --- | --- | --- | --- | --- |
 | `send_reply` | `to, draft_path` | 받는 사람은 원래 발신자만, 그 이벤트 `/drafts/<id>/` 안 실제 파일만, 승인 뒤 초안 변경 거부 | `outbox/actions.jsonl` | `prompts.SEND_REPLY` |
-| `add_calendar_event` | `date, kind, company, title` | 날짜 형식, 같은 날 같은 회사 일정 중복 거부 | `calendar/<YYYY>-W<ww>.md` | `prompts.ADD_CALENDAR_EVENT` |
+| `add_calendar_event` | `date, kind, company, title, start, end, end_date, replaces_date` | 날짜·시각 형식, 같은 날 같은 회사 같은 종류 일정 중복 거부, `replaces_date`면 바꿀 기존 일정이 있어야 함. `kind=prep`은 카드 한 장씩 `schedule.validate_block`(시각 필수·정시·지난 날짜·쉬는 날·충돌 0건·그날 준비 합계 ≤ daily_hours, 교체할 기존 일정은 계산에서 뺌, CPA-78) | `calendar/<YYYY>-W<ww>.md` | `prompts.ADD_CALENDAR_EVENT` |
 | `submit_application` | `job_path, draft_dir` | 이 이벤트의 공고·drafts만, 이미 진행 중인 지원 거부 | `outbox/actions.jsonl`, `companies/<slug>/applications/<job>.md` | `prompts.SUBMIT_APPLICATION` |
 
+- 준비 블록(CPA-78): writer의 `DraftReport.prep_blocks`가 있으면 메인이 블록마다 `add_calendar_event(kind=prep)`를 부른다. date·start·end·replaces_date는 prep_blocks 값 그대로다. 카드 순서는 마감·면접 → 준비.
 - writer는 회신 수신자를 원문 보낸 사람으로 고정해 `DraftReport.recipient`로 넘긴다(RecipientFromEvent 훅). `send_reply`의 `to`는 이 값을 쓴다.
 - 사람이 거절하면 `my/rejections.md`에 한 줄 남고, 메인은 이 파일을 memory로 매번 읽는다.
 

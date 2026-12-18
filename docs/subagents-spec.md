@@ -20,7 +20,7 @@
 | gatekeeper | 침묵 규칙 검사 | run_gate | 없음 | Haiku 5.5 | 없음 | GateReport | CPA-13 (규칙 본체 CPA-34~37) |
 | jd-analyst | 공고 요건 ↔ 이력서, 핏 점수 | 기본 읽기 (요건 찾기·판정은 LLM, 원문 대조·점수는 FitScore 훅) | fit-scoring | Sonnet 5.5 | 없음 | FitReport | CPA-19 |
 | strategist | 페이스, 직무 확장 판단 | compute_pace_tool (직무 관계·확장 판단·넓힐 직무는 LLM, 페이스·지원 수·서류 통과 수는 PaceFromTool 훅이 도구 값으로 덮어씀. advice의 합격 가능성 문장은 훅이 그 문장만 지우고, 직무 확장 거절 기록이 있으면 STRATEGY_SHIFT를 USER_REJECTED로 바꿈) | hiring-timeline, pace-strategy | Sonnet 5.5 | 없음 | StrategyReport | CPA-13 |
-| writer | 자기소개서·회신·일정 조율·면접 준비 초안 | 기본 읽기·쓰기, check_schedule (CPA-51) | interview-prep | Sonnet 5.5 | `/drafts/**` | DraftReport | CPA-19 |
+| writer | 자기소개서·회신·일정 조율·면접 준비 초안, 준비 블록 고르기 | 기본 읽기·쓰기, check_schedule (CPA-51), find_prep_slots (CPA-78) | interview-prep | Sonnet 5.5 | `/drafts/**` | DraftReport | CPA-19 |
 
 모델은 `SUBAGENT_MODEL_<이름>` → `SUBAGENT_MODEL` → 기본값 순서로 정한다.
 예) 회귀 `SUBAGENT_MODEL=anthropic:claude-haiku-5-5`, 데모 `SUBAGENT_MODEL_WRITER=anthropic:claude-opus-5-5`.
@@ -38,7 +38,7 @@ intake ─▶ gatekeeper ─┬─▶ jd-analyst ─┬─▶ writer
 | intake | 이벤트 경로, 오늘 날짜 | 항상 gatekeeper로. NEED_INFO면 DEFER |
 | gatekeeper | event_path, company_slug, job_id, today, 새 공고면 deadline·process_weeks·company_type (EventFacts 값 그대로) | `blocked=true`면 그 rule로 SILENT/DEFER하고 끝. NEED_INFO면 DEFER |
 | jd-analyst · strategist | 공고 경로(새 공고면 이벤트 경로), 공고 직무, 오늘 날짜. strategist는 company_slug·job_id와 새 공고면 process_weeks·company_type(EventFacts 값 그대로, gatekeeper와 같은 전형 기간) | 공고 이벤트(`kind=job`)일 때만. 서로 의존이 없어 동시에 호출 |
-| writer | event-id, 초안 종류, 반영할 요건과 근거(FitReport에서) | 지원·회신하기로 했을 때만 |
+| writer | event-id, 초안 종류, 오늘 날짜, 반영할 요건과 근거(FitReport에서), 새 공고면 접수 마감일(EventFacts.deadline) | 지원·회신하기로 했을 때만 |
 
 메일 이벤트(`mail_*`)는 jd-analyst·strategist 없이 바로 writer(회신 초안) 또는 종료.
 `mail_pending`(날짜 미정)은 writer 없이 DEFER(E09).
@@ -58,6 +58,7 @@ rule 이름은 CPA-1(#25, docs/decision-format.md)을 따른다. `workspace/AGEN
 | DraftReport `slots`가 있음 (일정 충돌) | `send_reply` 제안 + `ACT`, `rule=SCHEDULE_CONFLICT` |
 | 그 밖에 초안을 만든 경우 | 외부 행동 제안 + `ACT`, `rule=FIT`, `draft_paths`는 DraftReport 값 |
 | DraftReport `notify_only=true` | `ACT`, `rule=FIT`, `draft_paths` 빈 목록 (알림 전용) |
+| DraftReport `prep_blocks`가 있음 (CPA-78) | 블록마다 `add_calendar_event(kind=prep)` 제안(마감·면접 카드 뒤). Decision은 위 행 그대로 |
 | 제안이 이미 거절됨 (`/my/rejections.md`, 가드가 알림) | `SILENT`, `rule=USER_REJECTED` |
 
 각 Report의 `evidence`는 Decision의 `evidence`로 그대로 모은다.
@@ -92,6 +93,20 @@ rule 이름은 CPA-1(#25, docs/decision-format.md)을 따른다. `workspace/AGEN
   - 초안·slots에 다른 회사 이름·slug가 있으면 NEED_INFO
 - Decision 대응: `slots`가 있으면 `ACT`, `rule=SCHEDULE_CONFLICT`(일정 조율 승인 요청, CPA-1에서 추가).
 - 도구·훅은 `build_subagents(workspace)`로 받은 폴더를 읽는다(CPA-54). workspace를 넘기지 않으면 `CPA_WORKSPACE` → 저장소 `workspace/` 순서다. 환경 변수는 프로세스 전체에 하나라서 API 서버·병렬 실행에서는 인자로 넘긴다.
+
+## 준비 블록 제안 (CPA-78)
+
+- 계산은 `src/rules/schedule.py`(LLM 없음). 빈 구간 = 내일부터 마감(메일은 새 면접 시작) 전까지, 쉬는 요일·공휴일 제외, 08~22시 안에서 `conflicts()`에 걸리지 않는 정시 구간(자기 회사 일정도 막힌 시간). 하루 한도 = `daily_hours` − 그날 이미 있는 시각 있는 준비. 회사당 하루 한 블록.
+- writer가 `find_prep_slots`를 부르고 빈 구간 안에서 `prep_blocks`를 고른다. 도구가 LLM에 주는 값에는 회사 이름·일정 제목이 없다.
+  - 공고 지원: 공고 원문에 예상 준비 시간이 있을 때만(도구가 원문과 대조). 없으면 블록 없음(E01·E03 카드 수 그대로).
+  - 일정 메일: `check_schedule`이 충돌 없음일 때, 새 면접 시각 뒤까지 이어지는 그 회사의 기존 준비(displaced)만 옮긴다. 면접 확정 메일에 새 준비 블록은 만들지 않는다.
+- `PrepGuard` 훅:
+  - 공고는 `find_prep_slots` 결과, 일정 메일은 `check_schedule` 결과로 코드가 다시 계산한 `PrepPlan`이 기준이다(메일은 writer가 도구를 잊어도 블록이 나온다)
+  - writer가 고른 블록이 `validate_prep`을 통과하면 그대로, 실패하거나 비어 있으면 코드가 고른 블록(`plan_prep`)으로 바꾸고 evidence에 적음
+  - 도구를 부르지 않았거나, 도구가 오류를 냈거나, 빈 시간이 모자라면 `prep_blocks`는 빈 목록
+  - `replaces_date`는 코드가 채움(옮기는 기존 준비의 날짜). 근거로 캘린더 주 파일과 `my/goal.md`를 evidence에 추가
+- 메인은 `prep_blocks` 값 그대로 블록마다 `add_calendar_event(kind=prep)` 승인 카드를 낸다(마감·면접 카드 뒤). 실행 직전 executor가 카드 한 장씩 다시 검사한다(`validate_block`).
+- 가정(상수는 `rules/schedule.py` 한 곳): 준비 시간대 08~22시, 코드가 고를 때 10시 이후 먼저·하루 3시간, 준비 시간 상한 20시간, 탐색 14일.
 
 ## 핏 채점 (CPA-19)
 

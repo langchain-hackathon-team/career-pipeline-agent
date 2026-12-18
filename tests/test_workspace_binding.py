@@ -98,7 +98,7 @@ def test_default_subagents_still_work_without_argument():
     names = [s["name"] for s in build_subagents()]
     assert names == ["intake", "gatekeeper", "jd-analyst", "strategist", "writer"]
     tool_names = {t.name for s in build_subagents() for t in s.get("tools", [])}
-    assert tool_names == {"run_gate", "check_schedule", "compute_pace_tool"}
+    assert tool_names == {"run_gate", "check_schedule", "compute_pace_tool", "find_prep_slots"}
 
 
 # ---- 메인 배선 ----
