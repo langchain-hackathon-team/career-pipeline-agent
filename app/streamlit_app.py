@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import base64
 import html
 import json
 import os
@@ -231,6 +232,65 @@ def finish(be, eid: str, decisions: dict[int, dict], note: str) -> None:
     if r:
         notes().insert(0, f"{note}: {subject_of(be.meta(eid))}")
         st.rerun()
+
+
+# ---------------- 랜딩 (레이아웃 제안 (a)) ----------------
+# 처음 들어오면 블랙 바탕 첫 화면을 보여 주고, "데모로 시작하기"를 누르면 브리핑으로 들어간다.
+# 랜딩에서만 Streamlit 배경·사이드바를 바꾸는 규칙을 넣는다(들어간 뒤 화면에는 영향 없음).
+LANDING_CSS = """<style>
+[data-testid="stAppViewContainer"],[data-testid="stHeader"]{background:#10110E}
+[data-testid="stSidebar"],[data-testid="stSidebarCollapsedControl"]{display:none}
+.stButton button[kind="secondary"]{background:transparent;border:1px solid #4A4D45}
+.stButton button[kind="secondary"] p{color:#FFFFFF}
+.pp-land{color:#fff;font-size:16px;line-height:26px}
+.pp-land h1{font-size:56px;line-height:66px;font-weight:800;letter-spacing:-0.03em;color:#fff;margin:40px 0 0;padding:0}
+.pp-land .lead{font-size:20px;line-height:30px;color:#C9CCC3;margin:24px 0 8px}
+.pp-land .proof{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px}
+.pp-land .proof span{border:1px solid #2F322B;border-radius:999px;padding:6px 12px;font-size:14px;color:#D8DBD1}
+.pp-land .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;padding:32px 0 24px;margin-top:40px;border-top:1px solid #2A2C27}
+.pp-land .steps .n{font-size:14px;font-weight:700;color:#BBFF00}
+.pp-land .steps h3{font-size:20px;line-height:28px;font-weight:700;margin:8px 0;padding:0;color:#fff}
+.pp-land .steps p{margin:0;color:#A9AD9F;font-size:14px;line-height:20px}
+.pp-land .mascot{display:flex;align-items:center;justify-content:center;height:100%;padding-top:48px}
+</style>"""
+
+
+def show_landing() -> None:
+    st.html(LANDING_CSS)
+    # st.html 은 인라인 svg 를 걸러내서 data URI 이미지로 넣는다. 마스코트는 다크 로고에서 글자 부분을 잘라 낸 것.
+    svg = (ASSETS / "passport-dark.svg").read_text(encoding="utf-8")
+    uri = lambda t: "data:image/svg+xml;base64," + base64.b64encode(t.encode("utf-8")).decode("ascii")  # noqa: E731
+    logo = f'<img src="{uri(svg)}" alt="PassPort" style="height:32px">'
+    mark = svg.replace('viewBox="59 114 2112 502"', 'viewBox="59 114 490 502"')
+    mascot = f'<img src="{uri(mark)}" alt="PassPort 마스코트" style="width:100%;max-width:260px">'
+    left, right = st.columns([2, 1])
+    with left:
+        st.html(f'<div class="pp-land"><div>{logo}</div>'
+                '<h1>지원할 곳만 골라<br>초안까지 준비해요</h1>'
+                '<p class="lead">구직 마감일에서 거꾸로 계산해 지금 할 지원만 승인을 요청해요.<br>'
+                '나머지 메일에는 조용히 있고, 왜 조용했는지 기록해 둬요.</p></div>')
+        b1, b2, _ = st.columns([1, 1, 1.4])
+        if b1.button("데모로 시작하기", type="primary", width="stretch"):
+            st.session_state["entered"] = True
+            st.session_state["mode"] = "데모"
+            st.rerun()
+        if b2.button("판단 기록 보기", width="stretch"):
+            st.session_state["entered"] = True
+            st.rerun()
+        st.html('<div class="pp-land"><div class="proof"><span>시나리오 14건 회귀 검사 42/42</span>'
+                '<span>보내기 전 수신처·파일 확인</span><span>외부 행동은 모두 승인 후</span></div></div>')
+    with right:
+        st.html(f'<div class="pp-land"><div class="mascot" style="max-width:280px;margin:0 auto">{mascot}</div></div>')
+    st.html('<div class="pp-land"><div class="steps">'
+            '<div><span class="n">01 메일을 읽어요</span><h3>받은 메일·공고 정리</h3><p>채용 메일과 공고를 읽고 같은 원문은 미리 걸러요.</p></div>'
+            '<div><span class="n">02 거꾸로 계산해요</span><h3>마감일 역산·알림 제외 규칙</h3><p>중복·쿨다운·일정·주간 여력을 코드로 확인해요.</p></div>'
+            '<div><span class="n">03 승인을 받아요</span><h3>초안과 함께 한 번에</h3><p>회신·일정 등록·지원서 제출은 누르기 전까지 보내지 않아요.</p></div>'
+            '</div></div>')
+
+
+if not st.session_state.get("entered"):
+    show_landing()
+    st.stop()
 
 
 # ---------------- 사이드바: 모드 · 알림 패널 · 메일 도착 ----------------
