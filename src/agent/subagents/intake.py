@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from agent import prompts
+from agent.guard import UNUSED_FILE_TOOLS, ToolFilter
 
 from .common import HAIKU, READ_ONLY, resolve_model, structured
 from .hooks import EvidenceRequired
@@ -28,6 +29,7 @@ def spec(workspace=None, tools: dict | None = None) -> dict:
         "model": model,
         "tools": [],  # 비워 두지 않으면 메인의 도구(외부 행동 포함)를 물려받는다
         "permissions": READ_ONLY,
-        "middleware": [EvidenceRequired()],
+        "middleware": [ToolFilter(UNUSED_FILE_TOOLS, prompts.SUBAGENT_TOOL_HIDDEN),  # CPA-93
+                       EvidenceRequired()],
         "response_format": structured(model, EventFacts),
     }

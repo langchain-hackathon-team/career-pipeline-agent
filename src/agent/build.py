@@ -11,7 +11,7 @@ create_deep_agent에 파일시스템 백엔드, 메모리(AGENTS.md), 플래닝(
 - PipelineGuard(CPA-7): gatekeeper 차단·보류 뒤의 위임과, 이미 거절된 외부 행동 제안을 코드가 막는다 (agent/guard.py)
 
 메인 고정분 축소 (CPA-92, plans/CPA-92.md): 메인 호출마다 붙는데 메인이 쓰지 않는 것을 뺀다.
-- MainToolFilter: write_file·edit_file·delete·glob·grep 명세를 메인 요청에서 빼고 호출도 거부한다(ls·read_file은 남김)
+- ToolFilter: write_file·edit_file·delete·glob·grep 명세를 메인 요청에서 빼고 호출도 거부한다(ls·read_file은 남김)
 - memory 틀: 같은 이름의 MemoryMiddleware로 기본 슬롯을 바꿔 <memory_guidelines>를 뺀다(prompts.MAIN_MEMORY_PROMPT)
 - 메인 skills 없음: 스킬은 서브에이전트 spec의 skills로 각자 붙는다(fork가 아니면 부모 스킬을 물려받지 않음)
 
@@ -35,7 +35,7 @@ from langchain.agents.middleware import TodoListMiddleware
 from langgraph.checkpoint.memory import MemorySaver
 
 from agent import prompts
-from agent.guard import MainToolFilter, PipelineGuard
+from agent.guard import PipelineGuard, ToolFilter
 from common.paths import WORKSPACE
 
 
@@ -134,7 +134,7 @@ def build_agent(
 
         middleware.append(TodoListMiddleware(system_prompt=PLANNING_PROMPT))
     middleware.append(PipelineGuard(workspace))  # CPA-7: 계획(write_todos) 뒤에 순서·거절 가드
-    middleware.append(MainToolFilter())  # CPA-92
+    middleware.append(ToolFilter())  # CPA-92
     # CPA-92: same name as the default, so it takes the memory slot in place (keeps the cache breakpoint)
     middleware.append(MemoryMiddleware(backend=backend, sources=MEMORY, add_cache_control=True,
                                        system_prompt=prompts.MAIN_MEMORY_PROMPT))

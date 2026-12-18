@@ -1,5 +1,5 @@
 """에이전트·서브에이전트 시스템 프롬프트와 description의 단일 출처 (CLAUDE.md "프롬프트 단일 출처").
-변경: 2026-12-18 CPA-92 메인 고정분 축소(메인 memory 틀·숨긴 도구 안내 추가) / 이전: CPA-90 거절 기록을 memory에서 빼고 이벤트 회사의 행만 첫 메시지에(EVENT_REJECTIONS), send_reply·propose_goal_change 설명
+변경: 2026-12-18 CPA-93 서브에이전트에서 숨긴 파일 도구 안내(SUBAGENT_TOOL_HIDDEN) 추가 / 이전: CPA-92 메인 고정분 축소(메인 memory 틀·숨긴 도구 안내 추가)
 
 코드 파일에는 프롬프트 문자열을 직접 쓰지 않고 여기 상수를 참조한다.
 스킬 본문(workspace/skills/*/SKILL.md)과 구조화 출력 Field(description=...)는 예외.
@@ -270,7 +270,7 @@ ALREADY_REJECTED_TOOL = "사용하지 않는다. 사람이 이미 거절한 제�
 GUARD_REJECTED = ("제안하지 않음: 사용자가 이 이벤트({event_id})의 {action}을 이미 거절했습니다(근거 /my/rejections.md). "
                   "같은 제안을 다시 하지 말고, 남은 일이 없으면 rule=USER_REJECTED로 Decision을 내세요.")
 
-# ---------- 메인 고정분 축소 (CPA-92, agent.guard.MainToolFilter·build_agent) ----------
+# ---------- 메인 고정분 축소 (CPA-92, agent.guard.ToolFilter·build_agent) ----------
 
 # 메인 memory(AGENTS.md·거절 기록)를 감싸는 틀. deepagents 기본 틀의 <memory_guidelines>(memory를 edit_file로
 # 고쳐 쓰라는 안내)는 메인이 /drafts/** 밖을 쓸 수 없어 맞지 않으므로 뺀다. {agent_memory} 칸은 반드시 둔다.
@@ -281,3 +281,6 @@ MAIN_MEMORY_PROMPT = """<agent_memory>
 # 메인에서 숨긴 파일 도구(write_file·edit_file·delete·glob·grep)를 모델이 그래도 불렀을 때 돌려주는 문장. {name}
 MAIN_TOOL_HIDDEN = ("{name}은(는) 메인에서 쓰지 않는 도구입니다. 파일 찾기·초안 쓰기는 task로 서브에이전트"
                     "(intake·jd-analyst·strategist·writer)에게 맡기고, 파일 하나를 볼 때만 read_file·ls를 쓰세요.")
+# 서브에이전트에서 숨긴 파일 도구를 모델이 그래도 불렀을 때 돌려주는 문장 (CPA-93, agent.subagents). {name}
+SUBAGENT_TOOL_HIDDEN = ("{name}은(는) 이 서브에이전트에서 쓰지 않는 도구입니다. 지금 가진 도구만 쓰세요"
+                        "(파일은 경로를 알면 read_file, 폴더 안 이름은 ls). 그 도구로 할 수 없는 일이면 결과에 그렇게 적으세요.")

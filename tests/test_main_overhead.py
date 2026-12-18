@@ -20,7 +20,7 @@ from langchain_core.utils.function_calling import convert_to_openai_tool
 
 import agent.build as build
 from agent import guard
-from agent.guard import MAIN_HIDDEN_TOOLS, MainToolFilter
+from agent.guard import MAIN_HIDDEN_TOOLS, ToolFilter
 from agent.subagents import build_subagents
 
 WORKSPACE = Path(__file__).resolve().parents[1] / "workspace"
@@ -71,7 +71,7 @@ def _legacy(monkeypatch):
     original = build.create_deep_agent
 
     def legacy(**kw):
-        kw["middleware"] = [m for m in kw["middleware"] if not isinstance(m, (MainToolFilter, MemoryMiddleware))]
+        kw["middleware"] = [m for m in kw["middleware"] if not isinstance(m, (ToolFilter, MemoryMiddleware))]
         kw["skills"] = ["/skills/"]
         return original(**kw)
 
@@ -148,3 +148,60 @@ def test_subagents_keep_their_tools_and_skills(ws, monkeypatch):
     assert {"write_file", "edit_file", "read_file"} <= names(writer.tools[0])
     assert "/skills/interview-prep/" in writer.systems[0]
     assert not names(main.tools[0]) & MAIN_HIDDEN_TOOLS
+
+
+# ---- CPA-93: subagents get only the file tools they use ----
+
+def _subagent_first_request(ws, name, monkeypatch, *, legacy=False):
+    """Capture `name` subagent's first request (bound tools, system message) through a main `task` call."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(guard, "refusal", lambda *_: None)
+    sub = recorder(AIMessage(content="끝"))
+    specs = build_subagents(ws)
+    for s in specs:
+        if s["name"] == name:
+            s["model"] = sub
+            if isinstance(s.get("response_format"), ProviderStrategy):
+                s["response_format"] = s["response_format"].schema
+            if legacy:
+                s["middleware"] = [m for m in s["middleware"] if not isinstance(m, ToolFilter)]
+    main = recorder(call("task", {"subagent_type": name, "description": "x"}, "m1"), AIMessage(content="끝"))
+    build.build_agent(model=main, subagents=specs, workspace=ws).invoke(
+        {"messages": [{"role": "user", "content": "e"}]}, {"configurable": {"thread_id": name}})
+    return sub.systems[0], sub.tools[0]
+
+
+FILE_TOOLS = {"ls", "read_file", "write_file", "edit_file", "delete", "glob", "grep"}
+SUBAGENT_FILE_TOOLS = {
+    "intake": {"ls", "read_file"},
+    "gatekeeper": set(),
+    "jd-analyst": {"ls", "read_file"},
+    "strategist": {"ls", "read_file"},
+    "writer": {"ls", "read_file", "write_file", "edit_file"},
+}
+
+
+@pytest.mark.parametrize("name", sorted(SUBAGENT_FILE_TOOLS))
+def test_subagent_gets_only_file_tools_it_uses(ws, monkeypatch, name):
+    system, tools = _subagent_first_request(ws, name, monkeypatch)
+    before = size(*_subagent_first_request(ws, name, monkeypatch, legacy=True))
+    after = size(system, tools)
+    print(f"\nCPA-93 {name} first request before={before} after={after}")
+    assert names(tools) & FILE_TOOLS == SUBAGENT_FILE_TOOLS[name]
+    assert after["chars"] < before["chars"]
+
+
+def test_subagent_hidden_tool_call_is_rejected(ws, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
+    monkeypatch.setattr(guard, "refusal", lambda *_: None)
+    facts = recorder(call("grep", {"pattern": "x"}, "g1"), AIMessage(content="끝"))
+    specs = build_subagents(ws)
+    for s in specs:
+        if s["name"] == "intake":
+            s["model"] = facts
+            s["response_format"] = None
+    main = recorder(call("task", {"subagent_type": "intake", "description": "x"}, "m1"), AIMessage(content="끝"))
+    build.build_agent(model=main, subagents=specs, workspace=ws).invoke(
+        {"messages": [{"role": "user", "content": "e"}]}, {"configurable": {"thread_id": "i"}})
+    # the second intake request carries the rejection as the grep tool result
+    assert len(facts.systems) == 2

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from agent import prompts
+from agent.guard import UNUSED_FILE_TOOLS, ToolFilter
 
 from .common import READ_ONLY, SONNET, resolve_model, structured
 from .hooks import EvidenceRequired, PaceFromTool
@@ -27,6 +28,7 @@ def spec(workspace=None, tools: dict | None = None) -> dict:
         "tools": [tools["compute_pace_tool"]],
         "skills": ["/skills/hiring-timeline/", "/skills/pace-strategy/"],
         "permissions": READ_ONLY,
-        "middleware": [PaceFromTool(), EvidenceRequired()],
+        "middleware": [ToolFilter(UNUSED_FILE_TOOLS, prompts.SUBAGENT_TOOL_HIDDEN),  # CPA-93
+                       PaceFromTool(), EvidenceRequired()],
         "response_format": structured(model, StrategyReport),
     }

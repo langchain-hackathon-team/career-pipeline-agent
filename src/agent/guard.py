@@ -148,7 +148,7 @@ class PipelineGuard(AgentMiddleware):
         return self._swap_rejected(await handler(request), request.state["messages"])
 
 
-# ---- CPA-92: main-only tool filter ----
+# ---- CPA-92: tool filter (main), CPA-93: also subagents ----
 
 # deepagents filesystem tools the main agent never needs: drafts are written by the writer subagent and
 # searching files is the subagents' job. ls/read_file stay for the rare direct look at one file.
@@ -159,14 +159,23 @@ def _name(tool: Any) -> str | None:
     return tool.get("name") if isinstance(tool, dict) else getattr(tool, "name", None)
 
 
-class MainToolFilter(AgentMiddleware):
-    """Main agent only. Removes MAIN_HIDDEN_TOOLS from every model request so their specs do not count
-    toward the fixed per-call input, and rejects a call to them at the tool boundary (same pattern as
-    deepagents' _ToolExclusionMiddleware). Subagents build their own stacks and keep their tools."""
+# CPA-93: deepagents gives every subagent all filesystem tools. Read-only subagents only use ls/read_file,
+# the gatekeeper only run_gate, and the writer also write_file/edit_file to put drafts in /drafts/.
+UNUSED_FILE_TOOLS = frozenset({"write_file", "edit_file", "delete", "glob", "grep"})
+GATEKEEPER_HIDDEN_TOOLS = UNUSED_FILE_TOOLS | {"ls", "read_file"}
+WRITER_HIDDEN_TOOLS = frozenset({"delete", "glob", "grep"})
 
-    def __init__(self, hidden: frozenset[str] = MAIN_HIDDEN_TOOLS):
+
+class ToolFilter(AgentMiddleware):
+    """Removes `hidden` tools from every model request so their specs do not count toward the fixed
+    per-call input, and rejects a call to them at the tool boundary (same pattern as deepagents'
+    _ToolExclusionMiddleware). Main uses MAIN_HIDDEN_TOOLS (CPA-92); subagents pass their own set and the
+    subagent rejection message (CPA-93). Permissions stay as the second line of defense."""
+
+    def __init__(self, hidden: frozenset[str] = MAIN_HIDDEN_TOOLS, message: str | None = None):
         super().__init__()
         self.hidden = hidden
+        self.message = message or prompts.MAIN_TOOL_HIDDEN
 
     def _filter(self, request):
         return request.override(tools=[t for t in request.tools if _name(t) not in self.hidden])
@@ -181,7 +190,7 @@ class MainToolFilter(AgentMiddleware):
         call = request.tool_call
         if call["name"] not in self.hidden:
             return None
-        return ToolMessage(content=prompts.MAIN_TOOL_HIDDEN.format(name=call["name"]), name=call["name"],
+        return ToolMessage(content=self.message.format(name=call["name"]), name=call["name"],
                            tool_call_id=call["id"], status="error")
 
     def wrap_tool_call(self, request, handler):

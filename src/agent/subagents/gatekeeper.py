@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from agent import prompts
+from agent.guard import GATEKEEPER_HIDDEN_TOOLS, ToolFilter
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import ToolMessage
@@ -47,5 +48,6 @@ def spec(workspace=None, tools: dict | None = None) -> dict:
         "tools": [tools["run_gate"]],
         "permissions": READ_ONLY,
         # response_format 대신 훅이 structured_response를 채운다 (모델 출력 토큰도 줄어듦)
-        "middleware": [GateResultFromTool()],
+        "middleware": [ToolFilter(GATEKEEPER_HIDDEN_TOOLS, prompts.SUBAGENT_TOOL_HIDDEN),  # CPA-93
+                       GateResultFromTool()],
     }
