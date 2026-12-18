@@ -3,7 +3,7 @@
 - 데모 모드(기본): 모델·키 없이 미리 정한 판단으로 화면을 보여 준다.
 - 실제 에이전트 모드: agent.session(CPA-50)을 직접 불러 workspace/ 에서 돈다. .env 의 모델 키가 필요하다.
 
-에이전트는 할 일이 있을 때만 승인 카드로 알리고, 나머지(SILENT·DEFER)는 알리지 않고 침묵 기록에만 남긴다.
+에이전트는 할 일이 있을 때만 승인 카드로 알리고, 나머지(SILENT·DEFER)는 알리지 않고 알림 제외 내역에만 남긴다.
 """
 from __future__ import annotations
 
@@ -22,8 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from backend import (ACTION_LABEL, REJECT_REASONS, RULE_LABEL, DemoBackend, LocalBackend, action_rows,  # noqa: E402
-                     all_decisions, approval_text, badge_of, edited_decisions, event_id_of, reason_of, result_line, sender_of, silence_rows, subject_of)
+from backend import (ACTION_LABEL, ARG_LABEL, REJECT_REASONS, RULE_HELP, RULE_LABEL, DemoBackend, LocalBackend,  # noqa: E402
+                     action_rows, all_decisions, approval_text, badge_of, event_id_of, fields_to_decisions, reason_of,
+                     result_parts, sender_of, silence_rows, subject_of)
 
 try:  # CPA-56: 구글 캘린더 일시 오류. 승인 대기는 그대로 남고, 같은 결정을 다시 보내도 안전하다
     from agent.calendar_sync import CalendarUnavailable
@@ -31,7 +32,7 @@ except ImportError:  # pragma: no cover
     class CalendarUnavailable(Exception):
         pass
 
-BADGE = {"ACT": "알림", "DEFER": "보류", "SILENT": "침묵"}
+BADGE = {"ACT": "알림", "DEFER": "보류", "SILENT": "알림 제외"}
 BADGE_CLASS = {"ACT": "b-act", "DEFER": "b-defer", "SILENT": "b-silent"}
 DEFAULT_TODAY = os.environ.get("CPA_TODAY", "2026-12-14")   # 시나리오 기준일
 ASSETS = Path(__file__).resolve().parent / "assets"
@@ -75,9 +76,19 @@ def esc(v) -> str:
     return html.escape(str(v or ""))
 
 
+_ATTENTION: set[str] | None = None   # 스크립트가 다시 돌 때마다 처음부터 계산(판단 로그를 배지마다 다시 읽지 않게)
+
+
+def attention_ids() -> set[str]:
+    global _ATTENTION
+    if _ATTENTION is None:
+        _ATTENTION = {a["event_id"] for a in backend().attention()}
+    return _ATTENTION
+
+
 def badge_html(row: dict) -> str:
     """판단 배지. 재생이 남긴 처리 실패(badge_of 가 ⚠️ 로 표시)는 빨간 배지."""
-    text = badge_of(row, BADGE)
+    text = badge_of(row, BADGE, attention_ids())
     if text.startswith("⚠️"):
         return f'<span class="pp-badge b-err">{esc(text.removeprefix("⚠️").strip())}</span>'
     return f'<span class="pp-badge {BADGE_CLASS.get(row.get("decision"), "b-silent")}">{esc(text)}</span>'
@@ -152,7 +163,8 @@ def show_trace(be, eid: str, expanded: bool = False) -> None:
         with st.expander("🧭 에이전트가 한 일 (계획 · 서브에이전트 · 근거)", expanded=expanded):
             body = text.split("\n", 1)[1] if text.startswith("# ") else text
             # 카드 안이라 제목을 작게, 진행 중 항목([~])은 체크박스가 아니라 표시로
-            st.markdown(body.replace("\n## ", "\n##### ").replace("- [~] ", "- ⏳ "))
+            # 물결표(14:00~15:00)가 짝을 이루면 마크다운이 취소선으로 그리므로 글자 그대로 보이게 막는다
+            st.markdown(body.replace("\n## ", "\n##### ").replace("- [~] ", "- ⏳ ").replace("~", "\\~"))
 
 
 def flash(level: str, text: str) -> None:
@@ -250,6 +262,22 @@ with st.sidebar:
             st.rerun()
     else:
         st.caption("데모 메일을 모두 받았어요.")
+    if be.mode != "demo" and be.attention():
+        st.divider()
+        st.markdown("### 확인 필요")
+        st.caption("자동으로는 더 보지 않는 메일이에요. 원인을 보고, 고친 뒤 다시 판단해 주세요.")
+        for a in be.attention():
+            eid = a["event_id"]
+            subj = subject_of(be.meta(eid)) or eid
+            with st.container(border=True):
+                st.markdown(f"**{subj}**")
+                st.caption(f'{a["cause"]} · {a["reason"]}' if a["reason"] else a["cause"])
+                if judging(eid):
+                    st.caption("⏳ 판단 중")
+                elif st.button("다시 판단", key=f"ra-{eid}", width="stretch",
+                               help="원인을 고치지 않았으면 같은 오류가 날 수 있어요."):
+                    arrive(be, eid, saved=True)
+                    st.rerun()
     if be.mode != "demo":
         for eid in be.undecided():
             subj = subject_of(be.meta(eid)) or eid
@@ -272,7 +300,41 @@ st.title("오늘의 브리핑")
 
 log = be.decisions()
 quiet = silence_rows(log)
-tab_ap, tab_tl, tab_si, tab_in = st.tabs([f"승인 대기 ({len(be.pending())})", "타임라인", f"침묵 기록 ({len(quiet)})", "받은 메일"])
+
+
+def today_html(pend: list[dict], quiet: list[dict], log: list[dict]) -> tuple[str, str]:
+    """홈 '오늘' 2:1. 왼쪽은 가장 먼저 볼 승인 1건, 오른쪽은 넣은 일정과 조용히 넘긴 메일 요약."""
+    if pend:
+        p = pend[0]
+        acts = "".join(f'<li>{esc(ACTION_LABEL.get(a["name"], a["name"]))}</li>' for a in p["approvals"])
+        more = f'<p class="meta" style="margin-top:8px">그 밖에 승인 대기 {len(pend) - 1}건</p>' if len(pend) > 1 else ""
+        left = (f'<div class="pp pp-today"><div class="row"><span class="pp-badge b-act">지금 할 일</span></div>'
+                f'<h3>{esc(subject_of(be.meta(p["event_id"])))}</h3><p class="meta">{esc(sender_of(be.meta(p["event_id"])))}</p>'
+                f'<ul style="margin:8px 0 0 18px">{acts}</ul>'
+                f'<p class="meta" style="margin-top:8px">아래 \'승인 대기\'에서 내용을 보고 승인해 주세요.</p>{more}</div>')
+    else:
+        left = ('<div class="pp pp-today"><div class="row"><span class="pp-badge b-silent">지금 할 일 없음</span></div>'
+                '<h3>승인할 일이 없어요</h3><p class="meta">할 일이 생기면 그때만 알려 드릴게요.</p></div>')
+    cal = [r for r in log if r.get("kind") == "approval" and r.get("action") == "add_calendar_event" and r.get("result") == "executed"]
+    sched = "".join(f'<li>{esc((r.get("args") or {}).get("date", ""))} {esc((r.get("args") or {}).get("title", ""))}</li>'
+                    for r in cal[-3:])
+    counts: dict[str, int] = {}
+    for r in quiet:
+        counts[r.get("rule") or ""] = counts.get(r.get("rule") or "", 0) + 1
+    top = " · ".join(f"{RULE_LABEL.get(k, k)} {n}" for k, n in sorted(counts.items(), key=lambda kv: -kv[1])[:3])
+    sched = f'<ul style="margin:4px 0 12px 18px">{sched}</ul>' if sched else '<p class="meta" style="margin-bottom:12px">아직 넣은 일정이 없어요</p>'
+    right = (f'<div class="pp pp-today"><b>넣은 일정</b>{sched}'
+             f'<b>조용히 넘긴 메일 {len(quiet)}건</b><p class="meta">{esc(top) or "아직 없어요"}</p></div>')
+    return left, right
+
+
+left_html, right_html = today_html(be.pending(), quiet, log)
+c_today, c_side = st.columns([2, 1])
+with c_today.container(border=True):
+    st.html(left_html)
+with c_side.container(border=True):
+    st.html(right_html)
+tab_ap, tab_tl, tab_si, tab_in = st.tabs([f"승인 대기 ({len(be.pending())})", "타임라인", f"알림 제외 내역 ({len(quiet)})", "받은 메일"])
 
 # ---------------- 승인 카드 (CPA-25) ----------------
 with tab_ap:
@@ -295,18 +357,22 @@ with tab_ap:
             if c1.button(f"{len(reqs)}건 승인하고 보내기", key=f"ok-{eid}", type="primary", width="stretch"):
                 finish(be, eid, all_decisions(reqs, "approve"), "✅ 승인")
             with c2.popover("수정 후 승인", width="stretch"):
-                picks, texts = {}, {}
+                picks, fields = {}, {}
                 for a in reqs:
                     i = a["index"]
                     picks[i] = st.radio(ACTION_LABEL.get(a["name"], a["name"]), ["approve", "reject"], key=f"pk-{eid}-{i}",
                                         format_func=lambda v: "승인" if v == "approve" else "거절", horizontal=True)
-                    texts[i] = st.text_area("인자(JSON)", json.dumps(a.get("args", {}), ensure_ascii=False, indent=1),
-                                            key=f"tx-{eid}-{i}", height=120)
+                    fields[i] = {}
+                    for k, v in (a.get("args") or {}).items():
+                        val = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+                        # 초안 파일은 여기서 바꾸지 않는다(카드 뒤 초안이 바뀌면 executor 가 실행을 멈춤)
+                        fields[i][k] = st.text_input(ARG_LABEL.get(k, k), val, key=f"tx-{eid}-{i}-{k}",
+                                                     disabled=(k == "draft_path" or picks[i] == "reject"))
                 if st.button("이대로 보내기", key=f"ed-{eid}"):
                     try:
-                        finish(be, eid, edited_decisions(reqs, picks, texts, "수정 중 거절"), "✏️ 수정 후 처리")
-                    except (ValueError, json.JSONDecodeError) as e:
-                        st.error(f"인자 JSON을 확인해 주세요: {e}")
+                        finish(be, eid, fields_to_decisions(reqs, picks, fields, "수정 중 거절"), "✏️ 수정 후 처리")
+                    except ValueError as e:
+                        st.error(str(e))
             with c3.popover("거절…", type="tertiary", width="stretch"):
                 why = st.radio("이유", REJECT_REASONS, key=f"why-{eid}")
                 if st.button("거절하기", key=f"no-{eid}"):
@@ -322,11 +388,15 @@ with tab_tl:
         ts = r.get("ts", "")[11:19]
         if r["kind"] == "decision":
             st.html(f'<div class="pp"><div class="row"><span class="meta">{esc(ts)}</span>{badge_html(r)}'
-                    f'<span class="pp-badge b-silent">{esc(r.get("rule"))}</span><b>{esc(subj)}</b></div>'
+                    f'<span class="pp-badge b-silent" title="{esc(r.get("rule"))}">{esc(RULE_LABEL.get(r.get("rule"), r.get("rule")))}</span>'
+                    f'<b>{esc(subj)}</b></div>'
                     f'<p style="margin-top:4px">{esc(reason_of(r))}</p></div>')
             show_trace(be, eid)
         else:
-            st.markdown(f"`{ts}` {result_line(r, be.outbox(eid))}")
+            text, cls, line, link = result_parts(r, be.outbox(eid))
+            a = f' · <a href="{esc(link)}" target="_blank">구글 캘린더에서 보기</a>' if link else ""
+            st.html(f'<div class="pp"><div class="row"><span class="meta">{esc(ts)}</span>'
+                    f'<span class="pp-badge {cls}">{esc(text)}</span><span>{esc(line)}{a}</span></div></div>')
 
 # ---------------- 침묵 기록 ----------------
 ALL, LATER = "전체", "다시 볼 예정"
@@ -351,8 +421,11 @@ def silence_filter(rows: list[dict]) -> list[dict]:
 
 with tab_si:
     st.caption("알리지 않은 메일과 그 이유예요. '왜 안 알려줬어?'에 답하는 곳이에요.")
+    with st.expander("알림 제외 규칙: 언제 알리지 않나요?"):
+        st.html('<div class="pp"><dl class="pp-kv">' + "".join(
+            f'<dt>{esc(RULE_LABEL[k])}</dt><dd>{esc(v)} <code>{esc(k)}</code></dd>' for k, v in RULE_HELP.items()) + '</dl></div>')
     if not quiet:
-        st.info("아직 침묵한 메일이 없어요.")
+        st.info("아직 알림에서 뺀 메일이 없어요.")
     else:
         for r in silence_filter(quiet):
             eid = event_id_of(r)

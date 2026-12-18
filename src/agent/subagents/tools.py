@@ -2,7 +2,7 @@
 
 도구는 workspace에 묶어 만든다(CPA-54): make_tools(workspace)가 그 폴더를 읽는 도구를 돌려준다.
 build_agent(workspace=...)로 만든 임시 폴더와 같은 곳을 읽어야 하므로 환경 변수에 기대지 않는다.
-모듈 전역 run_gate·check_schedule·compute_pace_tool은 기본 workspace용(기존 import 호환)이다.
+모듈 전역 run_gate·check_schedule·compute_pace_tool·find_prep_slots는 기본 workspace용(기존 import 호환)이다.
 """
 from __future__ import annotations
 
@@ -68,19 +68,23 @@ def _timeline_step(event_path, company_slug, job_id, today, deadline, process_we
 def gate(event_path: str, company_slug: str, job_id: str, today: str, *,
          deadline: str = "", process_weeks: int | None = None, company_type: str = "",
          workspace=None) -> GateReport:
-    """침묵 규칙 4개를 정해진 순서로 실행하고 처음 막힌 규칙에서 멈춘다. LLM 없이 결정적으로 돈다.
+    """침묵 규칙 5개를 정해진 순서로 실행하고 처음 막힌 규칙에서 멈춘다. LLM 없이 결정적으로 돈다.
 
-    순서: 중복·닫힘 → 쿨타임 → 전형 기간 → 이번 주 여력 (CPA-40 판정 순서).
+    순서: 중복·닫힘 → 거절 기록 → 쿨타임 → 전형 기간 → 이번 주 여력 (CPA-40 판정 순서).
+    - 거절 기록(CPA-80)은 공고 이벤트(kind: job)만 본다. 여력이 찬 주에도 DEFER로 다시 떠오르지 않게 여력보다 앞에 둔다.
+      메일의 거절 기록(재안내 등)은 메인 LLM이 /my/rejections.md로 판단한다.
     - 진행 중 전형 회사의 메일은 새 지원 판단이 아니므로 쿨타임·전형 기간을 건너뛴다(면접 메일을 마감 지남으로 침묵하지 않게).
     - 새 공고(job_id 없음)는 deadline·process_weeks·company_type으로 전형 기간을 본다.
     - 입력이 비어 실행할 수 없는 규칙은 skipped에 남긴다.
     - 규칙의 입력 오류와 미구현(NotImplementedError)은 NEED_INFO로 돌려 메인이 DEFER하게 한다.
     """
     ongoing = _ongoing_mail(event_path, workspace)
+    is_job = bool(event_path) and _is_job_event(event_path, workspace)
     t_args, t_kwargs, t_ready, t_why = _timeline_step(
         event_path, company_slug, job_id, today, deadline, process_weeks, company_type, workspace)
     steps = [
         ("check_duplicate", (event_path,), {}, bool(event_path), "이벤트 경로 없음"),
+        ("check_rejected", (event_path,), {}, is_job, "공고가 아닌 이벤트(메일의 거절 기록은 검사하지 않음)" if event_path else "이벤트 경로 없음"),
         ("check_cooldown", (company_slug, today), {}, bool(company_slug) and not ongoing,
          "진행 중 전형 메일" if ongoing else "회사 폴더를 찾지 못함"),
         ("check_timeline", t_args, t_kwargs, t_ready and not ongoing, "진행 중 전형 메일" if ongoing else t_why),
@@ -142,6 +146,54 @@ def schedule_check(event_path: str, date_: str, start: str, end: str, today: str
         "candidates": [{"date": str(s.date), "start": s.start, "end": s.end} for s in result.candidates],
     }
     return content, result
+
+
+# ---------- 준비 블록 (CPA-78) ----------
+
+_WEEKDAY_KO = "월화수목금토일"
+
+
+def hours_in_text(text: str, hours: int) -> bool:
+    """공고 원문에 'N시간'(N = hours)이 적혀 있는지. 원문에 없는 준비 시간으로 블록을 만들지 않는다."""
+    import re
+
+    return bool(re.search(rf"(?<![\d.]){hours}\s*(?:시간|h\b|hours?\b)", text, re.IGNORECASE))
+
+
+def prep_slots(event_path: str, hours: int, until_date: str, until_time: str, today: str, workspace=None):
+    """(LLM에 보낼 dict, PrepPlan | None). 입력 오류·근거 없음이면 결과 없이 error만.
+
+    - 공고(kind=job): hours는 공고 원문에 적힌 예상 준비 시간이어야 한다(원문 대조). until = 접수 마감
+    - 메일: 새 면접 시각(until) 때문에 옮겨야 하는 그 회사의 기존 준비만 다룬다. hours는 쓰지 않는다
+    LLM이 보는 값에는 회사 이름·일정 제목이 없다(빈 구간만).
+    """
+    from rules import schedule
+    from rules import workspace as wsf
+
+    try:
+        ev, body, _ = checks.read_event(event_path, workspace)
+        company = checks.find_company(ev.company, workspace)
+        move = ev.kind != "job"
+        if not move:
+            if isinstance(hours, bool) or not isinstance(hours, int):
+                raise ValueError(f"hours 는 정수(시간): {hours!r}")
+            if not hours_in_text(body, hours):
+                raise ValueError(f"공고 원문에 준비 시간 {hours}시간이 적혀 있지 않음. 준비 블록을 내지 않는다")
+        plan = schedule.prep_plan(wsf.parse_date(today), wsf.parse_date(until_date), (until_time or "").strip(),
+                                  hours=0 if move else hours, company=company.slug if company else "",
+                                  move=move, workspace=workspace)
+    except (ValueError, FileNotFoundError, OSError, TypeError, KeyError) as e:
+        return {"error": f"입력 오류: {str(e).splitlines()[0] if str(e) else type(e).__name__}"}, None
+    slot = lambda d, s, e: {"date": str(d), "weekday": _WEEKDAY_KO[d.weekday()], "start": s, "end": e}  # noqa: E731
+    content = {
+        "hours": plan.hours,
+        "shortage_hours": plan.shortage,
+        "displaced": [slot(en.item.date, en.item.start, en.item.end) for en in plan.displaced],
+        "days": [{"date": str(d.date), "weekday": _WEEKDAY_KO[d.date.weekday()], "max_hours": d.cap,
+                  "free": [{"start": a, "end": b} for a, b in d.ranges()]} for d in plan.days] if plan.blocks else [],
+        "default_blocks": [slot(b.date, b.start, b.end) for b in plan.blocks],
+    }
+    return content, plan
 
 
 # ---------- 페이스 계산 (CPA-13) ----------
@@ -273,7 +325,7 @@ def pace_check(today: str, company_slug: str = "", job_id: str = "", process_wee
 # ---------- workspace에 묶인 도구 (CPA-54) ----------
 
 def make_tools(workspace=None) -> dict:
-    """workspace를 읽는 서브에이전트 도구 3개. 모델이 보는 이름·인자·설명은 workspace와 무관하게 같다.
+    """workspace를 읽는 서브에이전트 도구 4개. 모델이 보는 이름·인자·설명은 workspace와 무관하게 같다.
 
     workspace=None이면 rules.workspace.root() 규칙(환경 변수 CPA_WORKSPACE → 저장소 workspace/)을 따른다.
     """
@@ -297,7 +349,13 @@ def make_tools(workspace=None) -> dict:
         content, artifact = pace_check(today, company_slug, job_id, process_weeks, company_type, workspace=workspace)
         return json.dumps(content, ensure_ascii=False), artifact
 
-    return {"run_gate": run_gate, "check_schedule": check_schedule, "compute_pace_tool": compute_pace_tool}
+    @tool("find_prep_slots", response_format="content_and_artifact", description=prompts.FIND_PREP_SLOTS_TOOL)
+    def find_prep_slots(event_path: str, hours: int, until_date: str, until_time: str, today: str):
+        content, plan = prep_slots(event_path, hours, until_date, until_time, today, workspace=workspace)
+        return json.dumps(content, ensure_ascii=False), plan
+
+    return {"run_gate": run_gate, "check_schedule": check_schedule, "compute_pace_tool": compute_pace_tool,
+            "find_prep_slots": find_prep_slots}
 
 
 # 기본 workspace용 (기존 import 호환)
@@ -305,3 +363,4 @@ _DEFAULT_TOOLS = make_tools()
 run_gate = _DEFAULT_TOOLS["run_gate"]
 check_schedule = _DEFAULT_TOOLS["check_schedule"]
 compute_pace_tool = _DEFAULT_TOOLS["compute_pace_tool"]
+find_prep_slots = _DEFAULT_TOOLS["find_prep_slots"]

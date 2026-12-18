@@ -132,6 +132,7 @@ def _fake_rules(monkeypatch, blocked=()):
         return fn
 
     monkeypatch.setattr(checks, "check_duplicate", make("DUPLICATE"))
+    monkeypatch.setattr(checks, "check_rejected", make("USER_REJECTED"))
     monkeypatch.setattr(checks, "check_cooldown", make("COOLDOWN"))
     monkeypatch.setattr(checks, "check_timeline", make("TIMELINE"))
     monkeypatch.setattr(checks, "check_capacity", make("CAPACITY"))
@@ -157,7 +158,45 @@ def test_gate_skips_rules_without_input(monkeypatch):
     calls = _fake_rules(monkeypatch)
     r = sub_tools.gate("/inbox/e01.md", "", "", "2026-12-14")
     assert calls == ["DUPLICATE", "CAPACITY"]
-    assert len(r.skipped) == 2
+    # 기본 workspace에는 inbox/e01.md가 없어 공고인지 알 수 없다 → 거절 기록 검사도 건너뛴다
+    assert [x.split(":")[0] for x in r.skipped] == ["check_rejected", "check_cooldown", "check_timeline"]
+
+
+def test_gate_checks_rejections_right_after_duplicate(real_ws, monkeypatch):
+    # CPA-80: 공고 이벤트는 중복 다음에 거절 기록을 본다(쿨타임·전형 기간·여력보다 앞)
+    calls = _fake_rules(monkeypatch)
+    r = sub_tools.gate("/inbox/e01.md", "nuri-lab", "backend", "2026-12-14")
+    assert calls == ["DUPLICATE", "USER_REJECTED", "COOLDOWN", "TIMELINE", "CAPACITY"]
+    assert r.status == "OK" and not r.blocked
+    calls.clear()
+    monkeypatch.setattr(checks, "check_rejected", lambda *a, **k: GateResult(
+        blocked=True, rule="USER_REJECTED", reason="거절함", evidence="inbox/e01.md, my/rejections.md"))
+    r = sub_tools.gate("/inbox/e01.md", "nuri-lab", "backend", "2026-12-14")
+    assert calls == ["DUPLICATE"] and r.blocked and r.rule == "USER_REJECTED"
+    assert [e.path for e in r.evidence] == ["inbox/e01.md", "my/rejections.md"]
+
+
+def test_gate_s5_deadline_reminder_of_rejected_job(tmp_path):
+    # eval S5 5-3: 12/15에 거절한 오리온SI 공고의 "마감 D-3" 알림(다른 이벤트 id) → 핏 분석 전에 USER_REJECTED
+    from evals import dataset
+
+    ws = dataset.prepare("S5", tmp_path / "ws")
+    dataset.deliver("S5", "s5-3", ws)
+    r = sub_tools.gate("/inbox/s5-3.md", "orion-si", "ai-engineer", "2026-12-16", workspace=ws)
+    assert r.status == "OK" and r.blocked and r.rule == "USER_REJECTED"
+    assert [c.rule for c in r.checks] == ["DUPLICATE", "USER_REJECTED"]
+    assert "2026-12-15" in r.checks[-1].reason and "다시 제안하지 마세요" in r.checks[-1].reason
+    assert [e.path for e in r.evidence] == ["inbox/s5-3.md", "my/rejections.md"]
+    # intake가 slug·job_id를 못 찾아도 이벤트 frontmatter의 회사로 찾는다
+    assert sub_tools.gate("/inbox/s5-3.md", "", "", "2026-12-16", deadline="2026-12-19", process_weeks=4, workspace=ws).rule == "USER_REJECTED"
+    # 여력이 찬 주에도 DEFER CAPACITY로 다시 떠오르지 않는다
+    goal = ws / "my" / "goal.md"
+    goal.write_text(goal.read_text(encoding="utf-8").replace("weekly_capacity: 3", "weekly_capacity: 2"), encoding="utf-8")
+    assert sub_tools.gate("/inbox/s5-3.md", "orion-si", "ai-engineer", "2026-12-16", workspace=ws).rule == "USER_REJECTED"
+    # 거절 기록이 없으면 지금처럼 통과하고(여력 2/2라 CAPACITY), 거절 검사 결과는 checks에 남는다
+    (ws / "my" / "rejections.md").write_text("# 거절 기록\n", encoding="utf-8")
+    r = sub_tools.gate("/inbox/s5-3.md", "orion-si", "ai-engineer", "2026-12-16", workspace=ws)
+    assert r.rule == "CAPACITY" and [c.rule for c in r.checks] == ["DUPLICATE", "USER_REJECTED", "COOLDOWN", "TIMELINE", "CAPACITY"]
 
 
 def test_gate_need_info_when_rule_missing(monkeypatch):

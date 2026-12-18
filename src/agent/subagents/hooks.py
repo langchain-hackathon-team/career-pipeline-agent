@@ -234,6 +234,72 @@ def _date(s: str):
     return wsf.parse_date(s)
 
 
+# ---------- 준비 블록 검사 (CPA-78) ----------
+
+class PrepGuard(AgentMiddleware):
+    """writer가 낸 준비 블록(prep_blocks)을 코드가 검사한다 (Schedule Validity·Capacity 적합, CPA-39).
+
+    기준이 되는 계산(PrepPlan)
+    - 공고: writer가 부른 find_prep_slots 결과. 부르지 않았거나 도구가 오류(공고에 준비 시간 없음 등)면 블록 없음
+    - 일정 메일: check_schedule 결과로 코드가 다시 계산한다(충돌 없을 때만). 새 면접 시각 때문에 옮길 기존 준비만 다룬다
+    결과
+    - writer가 고른 블록이 검증(rules.schedule.validate_prep)을 통과하면 그대로, 아니면 코드가 고른 블록으로 바꾼다
+    - 빈 시간이 모자라면 블록 없음. replaces_date는 코드가 채운다
+    - 근거(캘린더 파일·my/goal.md)를 evidence에 적는다
+    """
+
+    def __init__(self, workspace=None):
+        super().__init__()
+        self.workspace = workspace  # CPA-54: writer 도구와 같은 폴더
+
+    def _plan(self, state):
+        from rules import schedule
+
+        sched = _last_schedule(state)
+        if sched is not None:                      # 일정 메일: LLM이 넘긴 시각이 아니라 check_schedule 계산으로 정한다
+            if sched.conflict:
+                return None                        # 조율 중인 면접에 맞춰 준비를 옮기지 않는다
+            try:
+                return schedule.prep_plan(sched.today, sched.proposed.date, sched.proposed.start,
+                                          company=sched.exclude_company, move=True, workspace=self.workspace)
+            except (ValueError, FileNotFoundError, OSError, TypeError, KeyError):
+                return None
+        plan = _last_tool_artifact(state, "find_prep_slots")
+        # 메일용 계산(move)은 check_schedule 없이 쓰지 않는다
+        return plan if isinstance(plan, schedule.PrepPlan) and not plan.move else None
+
+    def after_agent(self, state, runtime):
+        from rules import schedule
+        from rules.schemas import Evidence
+
+        from .reports import PrepBlock
+
+        report = state.get("structured_response")
+        if not isinstance(report, DraftReport) or report.status != "OK":
+            return None
+        plan = self._plan(state)
+        if plan is None or not plan.blocks:
+            return {"structured_response": report.model_copy(update={"prep_blocks": []})} if report.prep_blocks else None
+
+        note = "writer가 고른 준비 블록"
+        try:
+            picked = [schedule.Slot(_date(b.date), b.start, b.end) for b in report.prep_blocks]
+            problems = schedule.validate_prep(picked, plan) if picked else ["고른 블록 없음"]
+        except ValueError as e:
+            problems = [f"형식 오류: {e}"]
+        if problems:
+            picked = plan.blocks
+            note = "코드가 고른 준비 블록(" + "; ".join(problems) + ")"
+        picked = sorted(picked, key=lambda b: (b.date, b.start))
+        replaces = str(plan.displaced[0].item.date) if plan.displaced else ""
+        blocks = [PrepBlock(date=str(b.date), start=b.start, end=b.end, replaces_date=replaces if i == 0 else "")
+                  for i, b in enumerate(picked)]
+        listing = ", ".join(f"{b.date.month}/{b.date.day} {b.start}~{b.end}" for b in picked)
+        excerpt = f"{note} {plan.hours}시간: {listing}. 기존 일정과 겹치지 않고 하루 준비 한도 이내"
+        evidence = list(report.evidence) + [Evidence(path=p, excerpt=excerpt) for p in plan.evidence]
+        return {"structured_response": report.model_copy(update={"prep_blocks": blocks, "evidence": evidence})}
+
+
 # ---------- 핏 점수 (CPA-19) ----------
 
 # fit-scoring 스킬 표가 비었을 때 쓰는 값. 원본은 workspace/skills/fit-scoring/SKILL.md 3절

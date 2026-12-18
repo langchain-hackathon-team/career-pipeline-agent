@@ -15,6 +15,9 @@
   SILENT 로 기록(by=gate)하고 보관한다. 이미 지원한 공고 같은 그 밖의 판단은 에이전트(gatekeeper)가 한다.
 - 실패해도 멈추지 않는다 (CPA-72 D-1): 모델 오류나 Decision 없음은 그 이벤트만 DEFER(INSUFFICIENT_EVIDENCE,
   by=gate, revisit_at=다음날)로 기록하고 inbox 에 남긴다. 다음 이벤트는 계속 처리한다.
+- 재시도 정책 (CPA-58): 일시 오류(429·5xx·연결)는 모델 SDK 가 그 자리에서 재시도한다(max_retries 기본 2).
+  그래도 실패하면 위처럼 다음날 다시 본다. 다시 해도 안 되는 모델 오류(HTTP 413)는 재검토하지 않고
+  needs_human=true 로 남긴다. 이것과 재검토 상한을 다 쓴 DEFER 는 needs_attention() 이 "확인 필요"로 알린다.
 
 판단·검증은 하지 않는다(gatekeeper·executor 몫). 재생은 세션을 부르고 파일을 정리할 뿐이다.
 """
@@ -40,7 +43,26 @@ from .trace import RunTrace, summarize, write_trace
 
 MAX_REVISITS = 2          # DEFER 재검토 상한 (첫 판단 + 2번)
 MAX_ROUNDS = 5            # 한 이벤트에서 승인 대기 → 재개를 반복하는 최대 횟수 (무한 루프 방지)
+# 이 이벤트로는 다음날 다시 해도 같은 결과인 모델 API 오류 (요청이 너무 큼).
+# 400·401·403·404 는 넣지 않는다: 지출 한도·설정 불일치·키·권한·모델 이름처럼 전역 원인이 많아,
+# 이벤트별로 막으면 고친 뒤에도 inbox 전체가 굳는다. 다음날 재검토로 풀리게 두고, 정말 이벤트 탓이면
+# 재검토 상한을 다 쓴 뒤 needs_attention() 에 들어간다.
+PERMANENT_STATUS = {413}
 Decider = Callable[[list[dict]], dict[int, dict]]
+
+
+def _permanent(e: BaseException | None) -> bool:
+    """다시 해도 안 되는 모델 API 오류인지. 감싼 예외(__cause__·__context__)까지 본다.
+    ponytail: anthropic 오류만 구분함(기본 모델). 다른 provider 오류는 일시 오류로 보고 다음날 다시 봄."""
+    from anthropic import APIStatusError
+
+    seen = set()
+    while e is not None and id(e) not in seen:
+        seen.add(id(e))
+        if isinstance(e, APIStatusError) and e.status_code in PERMANENT_STATUS:
+            return True
+        e = e.__cause__ or e.__context__
+    return False
 
 
 # ---------- 승인 결정 (사람 대신) ----------
@@ -68,7 +90,7 @@ def revisit_due(workspace: Path, today: date | str) -> list[str]:
     due = []
     for event, rows in _decision_rows(workspace).items():
         last = rows[-1]
-        if last.get("decision") != "DEFER":
+        if last.get("decision") != "DEFER" or last.get("needs_human"):
             continue
         defers = sum(1 for r in rows if r.get("decision") == "DEFER")
         when = _revisit_date(last)
@@ -76,6 +98,19 @@ def revisit_due(workspace: Path, today: date | str) -> list[str]:
                 and (Path(workspace) / event).is_file()):
             due.append(Path(event).stem)
     return sorted(due)
+
+
+def needs_attention(workspace: Path) -> list[str]:
+    """자동으로는 더 보지 않는 DEFER 이벤트 id ("확인 필요"): 다시 해도 안 되는 오류(needs_human)이거나 재검토 상한을 다 씀.
+    inbox 에 남아 있는 것만. 사람이 다시 판단하면(새 판단 줄) 목록에서 빠지거나 다시 들어온다."""
+    out = []
+    for event, rows in _decision_rows(workspace).items():
+        last = rows[-1]
+        if last.get("decision") != "DEFER" or not (Path(workspace) / event).is_file():
+            continue
+        if last.get("needs_human") or sum(1 for r in rows if r.get("decision") == "DEFER") > MAX_REVISITS:
+            out.append(Path(event).stem)
+    return sorted(out)
 
 
 def _revisit_date(row: dict) -> date | None:
@@ -164,7 +199,8 @@ def handle_event(event_id: str, today: date | str, *, workspace: Path, decide: D
         else:
             raise RuntimeError(f"승인 대기가 {MAX_ROUNDS}번 넘게 반복됨")
     except Exception as e:  # noqa: BLE001 — 한 이벤트의 실패가 배치 전체를 멈추지 않게
-        return _fallback_defer(event_id, today, ws, f"처리 중 오류({type(e).__name__}): {e}"[:300])
+        return _fallback_defer(event_id, today, ws, f"처리 중 오류({type(e).__name__}): {e}"[:300],
+                               needs_human=_permanent(e))
     decision = res.get("decision") or {}
     if not decision.get("decision"):
         return _fallback_defer(event_id, today, ws, "에이전트가 판단(Decision)을 내지 않았습니다", res)
@@ -214,11 +250,15 @@ def _duplicate(event_id: str, ws: Path) -> dict | None:
     return _done(row, archived=archive_event(event_id, workspace=ws, decision=decision, processed=True))
 
 
-def _fallback_defer(event_id: str, today: date | str, ws: Path, why: str, res: dict | None = None) -> dict:
-    """실패한 이벤트는 inbox 에 두고 다음날 다시 본다 (DEFER, INSUFFICIENT_EVIDENCE, by=gate)."""
-    nxt = (_date(today) + timedelta(days=1)).isoformat()
+def _fallback_defer(event_id: str, today: date | str, ws: Path, why: str, res: dict | None = None,
+                    needs_human: bool = False) -> dict:
+    """실패한 이벤트는 inbox 에 두고 다음날 다시 본다 (DEFER, INSUFFICIENT_EVIDENCE, by=gate).
+    needs_human 이면(다시 해도 안 되는 오류) 재검토 날짜 없이 "확인 필요"로 남긴다 (CPA-58)."""
+    body = ({"reason": "다시 해도 안 되는 오류라 확인이 필요해요", "revisit_at": None, "needs_human": True}
+            if needs_human else
+            {"reason": "처리하지 못해 내일 다시 볼게요", "revisit_at": (_date(today) + timedelta(days=1)).isoformat()})
     row = _gate_row(event_id, {"_ws": str(ws), "decision": "DEFER", "rule": "INSUFFICIENT_EVIDENCE",
-                               "reason": "처리하지 못해 내일 다시 볼게요", "summary": why, "revisit_at": nxt})
+                               "summary": why, **body})
     return _done(row, status="error", error=why, history=(res or {}).get("history", []))
 
 
@@ -285,6 +325,9 @@ def main(argv: list[str] | None = None) -> int:
     results = ([handle_event(a.event, a.today, workspace=ws, decide=decide)] if a.event
                else replay_inbox(ws, a.today, decide=decide))
     print(inbox_report(results))
+    stuck = needs_attention(ws)
+    if stuck:
+        print(f"\n확인 필요(자동으로 더 보지 않음): {', '.join(stuck)}")
     return 0
 
 

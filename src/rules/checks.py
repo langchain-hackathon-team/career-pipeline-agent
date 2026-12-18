@@ -1,4 +1,4 @@
-"""침묵 규칙 4개. 각 함수는 GateResult를 돌려준다.
+"""침묵 규칙 5개(4개 + 거절 기록 CPA-80). 각 함수는 GateResult를 돌려준다.
 
 에이전트에 연결할 때는 langchain의 @tool로 감싼다 (CPA-7, src/agent/tools.py).
 파일 읽기는 wsformat.load를 쓴다 (형식 명세: docs/workspace-spec.md).
@@ -19,7 +19,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from wsformat.load import CompanyFolder, load_companies, load_goal, load_week, read_frontmatter
-from wsformat.schema import SLUG, InboxEvent
+from wsformat.schema import SLUG, CalendarItem, CalendarWeek, InboxEvent
 
 from . import workspace as wsf
 from .schemas import GateResult
@@ -309,3 +309,105 @@ def check_capacity(today: str, event_path: str | None = None, *, workspace=None)
     detail = f" (일정 {cal_load} + 이번 주 지원 {len(applied)})" if applied else ""
     reason = f"{mon}~{sun} 주 {load}/{cap}{detail}" + (f", 다음 주 큐(재검토 {mon + timedelta(days=7)})" if blocked else "")
     return _gr(blocked, "CAPACITY", reason, ([cal] if week else []) + applied + ["my/goal.md"])
+
+
+# ---------- 거절 기록 (CPA-80, 위 4개는 그대로 두고 추가만 함) ----------
+# 지원을 권하는 승인 카드의 일정 종류: 서류 마감(document)·지원 준비(prep). 면접·테스트 일정 거절은 공고 거절이 아니다.
+PROPOSAL_KINDS = ("document", "prep")
+ACTIONS_LOG = "outbox/actions.jsonl"
+
+
+def _is_company(c: CompanyFolder, name) -> bool:
+    key = str(name or "").strip()
+    return bool(key) and (key.lower() == c.slug or norm_company(key) in (norm_company(c.company.name), norm_company(c.slug)))
+
+
+def _rejected_proposal(row: wsf.Rejection, ev: InboxEvent, c: CompanyFolder, role: str, jobs: dict) -> bool:
+    """거절 행이 이 회사·이 직무 공고에 지원하자는 제안이었는지. 인자가 JSON 이 아닌 행은 판단하지 않는다."""
+    a = row.args
+    if a is None:
+        return False
+    if row.action == "add_calendar_event":
+        # 기존 일정을 옮기는 제안(replaces_date, CPA-72·78)은 그 시간을 거절한 것이지 공고를 거절한 것이 아니다
+        if a.get("kind") not in PROPOSAL_KINDS or a.get("replaces_date"):
+            return False
+        return _is_company(c, a.get("company")) and same_role(_without_company(str(a.get("title") or ""), ev, c), role)
+    if row.action == "submit_application":
+        try:
+            slug, jid = job_ref(str(a.get("job_path") or ""))
+        except ValueError:
+            return False
+        return slug == c.slug and jid in jobs
+    return False
+
+
+def _company_calendar(c: CompanyFolder, workspace=None) -> list[tuple[str, CalendarItem]]:
+    """(주 파일 경로, 일정). calendar/ 의 모든 주에서 그 회사 일정만."""
+    base = wsf.root(workspace) / "calendar"
+    out: list[tuple[str, CalendarItem]] = []
+    for p in sorted(base.glob("*.md")) if base.is_dir() else []:
+        week = CalendarWeek(**read_frontmatter(p)[0])
+        out += [(f"calendar/{p.name}", it) for it in week.items if _is_company(c, it.company)]
+    return out
+
+
+def _reopened(row: wsf.Rejection, c: CompanyFolder, jobs: dict, workspace=None) -> tuple[str, list[str]]:
+    """거절 뒤에도 다시 검토해야 하는 사유와 근거 경로. 없으면 ("", []). 사유 문장(row.reason)은 해석하지 않는다."""
+    # (1) 거절한 이벤트에서 같은 회사의 다른 제안은 승인해 실행됨 → 공고가 아니라 그 카드(예: 준비 시간)만 거절한 것
+    for done in wsf.read_jsonl(ACTIONS_LOG, workspace):
+        if wsf.event_id(str(done.get("event_id") or "")) != row.event:
+            continue
+        if _is_company(c, done.get("company")) or wsf.rel(str(done.get("job_path") or "")).startswith(f"companies/{c.slug}/"):
+            return f"거절한 이벤트({row.event})에서 같은 회사의 다른 제안은 승인함", [ACTIONS_LOG]
+    # (2) 그 회사에 지원했거나, 거절일 이후 날짜의 그 회사 일정이 캘린더에 있음 → 사용자가 이 회사를 진행 중
+    if c.applications:
+        return "그 회사에 지원 기록이 있음", [company_rel(c, "applications", f"{sorted(c.applications)[0]}.md")]
+    for path, it in _company_calendar(c, workspace):
+        if (it.end_date or it.date) >= row.date:
+            return f"거절일 이후 그 회사 일정이 캘린더에 있음({it.date} {it.title})", [path]
+    # (3) 거절 뒤에 다시 올라온 공고(posted 가 거절일보다 뒤)
+    for jid, j in jobs.items():
+        if j.posted and j.posted > row.date:
+            return f"거절 뒤 다시 올라온 공고(posted {j.posted})", [company_rel(c, "jobs", f"{jid}.md")]
+    return "", []
+
+
+def check_rejected(event_path: str, *, workspace=None) -> GateResult:
+    """사용자가 지원 제안을 이미 거절한 공고의 알림(마감 임박·재안내 등)인지 my/rejections.md 로 확인한다 (rule=USER_REJECTED).
+
+    같은 이벤트·같은 행동의 반복은 PipelineGuard·executor 가 막는다. 여기서는 **다른 이벤트**로 같은 공고가 다시 온 경우를 본다.
+    막는 조건(모두 만족):
+    - 이벤트가 kind: job 이고 frontmatter company 의 회사 폴더가 있다.
+    - 거절 행이 지원 제안이다: add_calendar_event 의 kind document·prep(replaces_date 없음) 또는 submit_application.
+    - 그 행의 company(또는 job_path)가 같은 회사이고, title(또는 job_path 의 공고)이 이벤트 title 과 같은 직무다(same_role).
+    그래도 통과시키는 경우(거절 뒤 상황이 달라짐): 거절한 이벤트에서 같은 회사의 다른 제안은 승인됨(outbox/actions.jsonl),
+    그 회사에 applications 파일이 있거나 거절일 이후 날짜의 그 회사 일정이 캘린더에 있음, 공고 posted 가 거절일보다 뒤.
+    사유 문장은 해석하지 않고 reason 에 거절일·사유 원문을 그대로 싣는다. 메일(kind: mail)은 검사하지 않는다(메인 LLM 판단).
+    evidence: 막으면 이벤트 경로 + my/rejections.md, 거절 행이 있는데 통과시키면 그 근거 파일도, 걸린 행이 없으면 빈 문자열.
+    """
+    try:
+        ev, _, r = read_event(event_path, workspace)
+        if ev.kind != "job":
+            return _gr(False, "USER_REJECTED", "공고 이벤트가 아니라 거절 기록을 검사하지 않음", [])
+        c = find_company(ev.company, workspace)
+        if c is None:
+            return _gr(False, "USER_REJECTED", "회사 폴더가 없어 같은 공고의 거절 기록 없음", [])
+        role = _without_company(ev.title or ev.subject, ev, c)
+        jobs = {jid: j for jid, j in c.jobs.items()
+                if same_role(j.role, role) or same_role(_without_company(j.title, ev, c), role)}
+        waived: tuple[str, list[str]] | None = None
+        for row in wsf.rejections(workspace):
+            if not _rejected_proposal(row, ev, c, role, jobs):
+                continue
+            why, src = _reopened(row, c, jobs, workspace)
+            if not why:
+                return _gr(True, "USER_REJECTED",
+                           f"{row.date} 같은 공고의 지원 제안을 거절함(이벤트 {row.event}, 사유: {row.reason or '사유 없음'})",
+                           [r, wsf.REJECTIONS])
+            waived = waived or (why, src)
+    except _INPUT_ERRORS as e:
+        return _invalid("USER_REJECTED", e)
+    if waived:
+        return _gr(False, "USER_REJECTED", f"거절 기록은 있으나 {waived[0]}", [r, wsf.REJECTIONS] + waived[1])
+    # 걸린 행이 없으면 근거 경로를 더하지 않는다(check_cooldown 의 '지원 기록 없음'과 같음). 통과한 GateReport 의 evidence 가 늘지 않는다
+    return _gr(False, "USER_REJECTED", "같은 회사·직무의 지원 제안을 거절한 기록 없음", [])

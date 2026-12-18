@@ -60,6 +60,7 @@ class DecisionLog(Decision):
     thread_id: str | None = None     # 승인 재개에 쓰는 실행 id
     trace_id: str | None = None      # LangSmith trace(루트 run) id. 추적이 꺼져 있으면 null
     by: Literal["agent", "gate"] = "agent"   # gate = 코드 규칙이 에이전트 호출 전에 끝낸 판정
+    needs_human: bool = False        # DEFER 인데 자동 재검토하지 않고 사람 확인을 기다림 (다시 해도 안 되는 오류, CPA-58)
 
 
 class ApprovalLog(BaseModel):

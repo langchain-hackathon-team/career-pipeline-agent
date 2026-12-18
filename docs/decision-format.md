@@ -38,6 +38,7 @@
 | `trace_id` | LangSmith trace(루트 run) id. 추적이 꺼져 있으면 null |
 | `prompt_version` | 이 판단에 쓴 프롬프트 버전(`agent.build.prompt_version()`, 8자리 해시, CPA-44). LangSmith run metadata에도 같은 값. 에이전트를 부르지 않은 `by: gate` 판정은 null |
 | `by` | `agent` 또는 `gate`(코드 규칙이 에이전트 호출 전에 끝낸 판정) |
+| `needs_human` | 생략하면 false. true면 DEFER지만 `revisit_at`에 자동으로 다시 보지 않고 사람 확인을 기다림. 다시 해도 안 되는 모델 오류(HTTP 413 요청이 너무 큼. 400·401·403·404처럼 전역 원인이 많은 오류는 다음날 다시 봄)로 판단하지 못한 이벤트(CPA-58) |
 
 ```json
 {"kind": "decision", "ts": "2026-12-16T19:02:11", "event": "inbox/e06.md", "thread_id": "e06-1a2b3c4d", "trace_id": null, "by": "gate", "decision": "DEFER", "rule": "CAPACITY", "reason": "이번 주 3/3이라 12/21(월)에 다시 볼게요", "summary": "calendar/2026-W51.md 이번 주 부하 3건, weekly_capacity 3", "evidence": [{"path": "calendar/2026-W51.md", "excerpt": "이번 주 3건 / weekly_capacity 3"}], "draft_paths": [], "revisit_at": "2026-12-21"}
