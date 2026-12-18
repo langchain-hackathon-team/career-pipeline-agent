@@ -374,3 +374,13 @@ def test_writer_recipient_must_match_sender(real_ws):
     _mail(real_ws, "m01", "누리랩")
     assert _run_writer(real_ws, _draft("attacker@evil.example")).status == "NEED_INFO"
     assert _run_writer(real_ws, _draft("HR@nuri-lab.example")).status == "OK"
+
+
+def test_intake_reads_range_weeks_as_upper_bound():
+    """CPA-74: '3~4주'처럼 범위로 적힌 전형 기간은 큰 값. 실제 판단은 모델이라 지시·스키마 문구를 고정한다."""
+    from agent import prompts
+    from agent.subagents.reports import EventFacts
+
+    desc = EventFacts.model_json_schema()["properties"]["process_weeks"]["description"]
+    assert "범위면 큰 값" in desc and "범위면 큰 값" in prompts.INTAKE_PROMPT
+    assert "process_weeks" in prompts.INTAKE_PROMPT
