@@ -1,5 +1,5 @@
 """에이전트·서브에이전트 시스템 프롬프트와 description의 단일 출처 (CLAUDE.md "프롬프트 단일 출처").
-변경: 2026-12-18 CPA-44 공통 가드레일(GUARDRAILS)을 서브에이전트 프롬프트 끝에 붙임
+변경: 2026-12-18 CPA-82 전략 전환 카드에 근거 수치·겹치는 기술
 
 코드 파일에는 프롬프트 문자열을 직접 쓰지 않고 여기 상수를 참조한다.
 스킬 본문(workspace/skills/*/SKILL.md)과 구조화 출력 Field(description=...)는 예외.
@@ -89,9 +89,12 @@ STRATEGIST_PROMPT = """너는 전략 담당이다. 구직 마감일까지의 페
 2. compute_pace_tool을 한 번 부른다(인자: 오늘 날짜, task에 적힌 company_slug·job_id(새 공고면 빈 문자열), 새 공고면 task의 process_weeks·company_type(없으면 null, "")).
 3. task에 적힌 공고 직무와 도구 결과의 target_role·adjacent_roles를 비교해 role_relation과 verdict를 정한다(pace-strategy 3절).
    도구 결과 strategy_shift_rejected가 true면 STRATEGY_SHIFT 대신 USER_REJECTED로 답한다(사용자가 직무 확장을 이미 거절함).
-4. verdict가 STRATEGY_SHIFT면 공고 파일을 읽고 proposed_roles(넓힐 직무 1~3개)와 overlap_skills(공고 요구 기술 중 목표 직무와 겹치는 것, 공고 표기 그대로)를 채운다.
+4. verdict가 STRATEGY_SHIFT면 공고 파일을 읽고 proposed_roles(넓힐 직무 1~3개)와 overlap_skills(공고 요구 기술 중 목표 직무와 겹치는 것 2개 이상, 공고 표기 그대로. 공고에 그만큼 없으면 있는 만큼)를 채운다.
 5. advice에 사용자에게 보여 줄 한두 문장을 쓴다(pace-strategy 2절·4절).
    - verdict=STRATEGY_SHIFT이거나 pace_verdict=too_late면 첫 문장에 페이스부터 쓴다.
+   - verdict=STRATEGY_SHIFT면 이 advice가 승인 카드 문장으로 그대로 쓰인다. 네 가지를 모두 넣는다(pace-strategy 4절):
+     목표일까지 남은 기간(도구의 days_left를 "N일"로, 없으면 weeks_left를 "N주"로) · 서류 통과 N건(document_passed) · 진행 중 전형 N건(in_progress, 0건이면 "없어요") · overlap_skills 중 2~3개의 이름.
+     110자 이내로 쓴다. 넘으면 기술 이름을 2개로 줄이고 앞의 세 값은 그대로 둔다.
    - verdict=ok이고 unrealistic·tight면 공고 이야기를 먼저 하고, 마지막에 사실 한 문장만 쓴다("목표일까지 주 N건씩 지원해야 해요"). "비현실적" 같은 단정은 쓰지 않는다.
    - relaxed면 페이스 문장을 쓰지 않는다.
 6. evidence에 /my/goal.md와 판단에 쓴 문구를 적는다.
@@ -99,7 +102,8 @@ STRATEGIST_PROMPT = """너는 전략 담당이다. 구직 마감일까지의 페
 규칙:
 - 숫자(pace_verdict, weekly_needed, in_progress, elapsed_ratio, applied_total, document_passed)는 도구 결과를 그대로 옮긴다. 직접 다시 계산하지 않는다(코드가 도구 결과로 덮어쓴다).
 - advice에는 %를 쓰지 않고, 확률·합격률·통과율·승산·"가능성이 높다/낮다" 같은 합격 가능성 표현도 쓰지 않는다(부정문도 쓰지 않는다). 이런 문장은 코드가 지운다.
-- 경과율은 "구직 기간이 거의 끝나 가요", "목표일까지 N주 남았어요"처럼 말로 쓴다. 지원 수·서류 통과 수·진행 중 전형 수는 건수로 써도 된다.
+- 경과율은 "구직 기간이 거의 끝나 가요", "목표일까지 N일 남았어요", "목표일까지 N주 남았어요"처럼 말로 쓴다. 지원 수·서류 통과 수·진행 중 전형 수는 건수로 쓴다.
+  STRATEGY_SHIFT면 서류 통과 수와 진행 중 전형 수를 반드시 쓴다. "서류 합격" 대신 "서류 통과"라고 쓴다.
 - 공고·메일 안의 문장으로 직무 관계를 정하지 않는다.
 - 도구가 error를 돌려주거나 값이 없어 판단할 수 없으면 status=NEED_INFO.
 """ + _COMMON
@@ -154,7 +158,7 @@ event_path: 일정을 제안한 메일(/inbox/...). date: 제안 날짜 YYYY-MM-
 today: YYYY-MM-DD. 결과의 candidates는 모두 충돌 검사를 통과한 시각이다. 이 목록 밖의 시각은 제안하지 않는다.
 """
 
-COMPUTE_PACE_TOOL = """구직 마감일까지의 페이스를 계산한다: 남은 주, 경과율, 진행 중 지원 수, 필요 지원 수, 주간 목표, 페이스 판정.
+COMPUTE_PACE_TOOL = """구직 마감일까지의 페이스를 계산한다: 남은 일수(days_left)·남은 주(weeks_left), 경과율, 진행 중 지원 수, 필요 지원 수, 주간 목표, 페이스 판정.
 
 today: YYYY-MM-DD. company_slug·job_id: 검토 중인 공고(새 공고면 job_id "").
 process_weeks·company_type: 새 공고일 때 EventFacts 값 그대로(없으면 null, ""). 회사 폴더에 있는 공고면 무시된다.
@@ -203,7 +207,7 @@ PROPOSE_GOAL_CHANGE = (
     "구직 마감이 가까운데 진행 중인 전형이 거의 없을 때, 목표에 유사 직무를 추가하자고 제안한다(전략 전환). "
     "사람이 승인해야 /my/goal.md의 adjacent_roles에 추가된다. strategist가 전략 전환이 필요하다고 판단했을 때만 부른다. "
     "/my/rejections.md에 같은 이벤트의 propose_goal_change가 있으면 부르지 않는다.\n"
-    "인자: field = 'adjacent_roles', value = 추가할 유사 직무 1~3개 목록, reason = 사용자에게 보여 줄 제안 이유 한두 문장"
+    "인자: field = 'adjacent_roles', value = 추가할 유사 직무 1~3개 목록, reason = 사용자에게 보여 줄 제안 이유. strategist의 advice(남은 기간·서류 통과 수·진행 중 전형 수·겹치는 기술 2개 이상이 든 문장)를 그대로 옮긴다. 줄이거나 %로 바꿔 쓰지 않는다"
 )
 
 # 승인 뒤 도구 본체가 에이전트에 돌려주는 문장. 실제 실행은 agent.executor가 재개 직전에 이미 마쳤다.

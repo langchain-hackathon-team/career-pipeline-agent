@@ -236,7 +236,8 @@ def pace_check(today: str, company_slug: str = "", job_id: str = "", process_wee
         a = pace_assumptions(workspace)
         span = (goal.job_search_deadline - goal.started_at).days
         elapsed = round(min(1.0, max(0.0, (t - goal.started_at).days / span)), 2) if span > 0 else 1.0
-        weeks_left = (goal.job_search_deadline - t).days // 7
+        days_left = (goal.job_search_deadline - t).days  # 문장에 "목표일까지 N일"로 옮길 값 (CPA-82)
+        weeks_left = days_left // 7
         pace = compute_pace(weeks_left, weeks, a["p_document"], a["p_interview"], a["p_final"],
                             goal.confidence_target, len(in_progress), goal.weekly_capacity)
     except (ValueError, FileNotFoundError, OSError, TypeError, KeyError) as e:
@@ -245,6 +246,7 @@ def pace_check(today: str, company_slug: str = "", job_id: str = "", process_wee
     # 합격 확률(p_offer)은 사용자 문장에 쓰지 않으므로 LLM에 보내지 않는다 (CPA-39 비목표)
     content = {
         "pace_verdict": pace.verdict,
+        "days_left": days_left,
         "weeks_left": weeks_left,
         "process_weeks": weeks,
         "process_weeks_source": weeks_source,  # job_file(공고 파일) · event(새 공고 원문, EventFacts) · timeline_table(표)

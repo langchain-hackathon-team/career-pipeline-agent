@@ -35,3 +35,27 @@ def test_hook_fires_only_on_prompt_files(path, fires):
     assert bool(out.strip()) == fires
     if fires:
         assert "agent.scenarios" in json.loads(out)["hookSpecificOutput"]["additionalContext"]
+
+
+# ---- CPA-82: 전략 전환 카드 문장. 만드는 쪽(strategist·스킬)과 옮기는 쪽(메인) 양쪽에 지시가 있다 ----
+
+def test_strategy_shift_card_sentence_rules():
+    skill = (WORKSPACE / "skills/pace-strategy/SKILL.md").read_text(encoding="utf-8")
+    agents = (WORKSPACE / "AGENTS.md").read_text(encoding="utf-8")
+    for text in (prompts.STRATEGIST_PROMPT, skill):  # 문장을 완성하는 쪽: 사실값 3개, 기술 2~3개, 110자
+        assert all(k in text for k in ("days_left", "서류 통과", "진행 중 전형", "2~3개", "110자")), text
+        assert "2개로 줄이고" in text
+    for text in (prompts.PROPOSE_GOAL_CHANGE, agents):  # 옮기는 쪽: 다시 쓰지 않는다
+        assert all(k in text for k in ("그대로 옮긴다", "%로 바꿔 쓰지 않는다", "서류 통과", "겹치는 기술 2개")), text
+    assert "advice가 120자를 넘으면 기술 이름만 줄이고" in agents
+    # 메인이 페이스 문장을 다시 조립하라는 옛 STRATEGY_SHIFT 지시는 교체됐다 (두 지시가 겹치지 않게)
+    assert "STRATEGY_SHIFT이거나 너무 늦을" not in agents
+    assert "days_left" in prompts.COMPUTE_PACE_TOOL
+
+
+@pytest.mark.parametrize("path, at", [
+    ("src/agent/prompts.py", 1), ("workspace/AGENTS.md", 0), ("workspace/skills/pace-strategy/SKILL.md", 4),
+])
+def test_changed_prompt_files_carry_change_line(path, at):
+    line = (REPO / path).read_text(encoding="utf-8").splitlines()[at]
+    assert "변경: 20" in line and "CPA-" in line

@@ -52,6 +52,7 @@ def test_assumptions_come_from_skill_table(pace_ws):
 def test_pace_check_on_base_workspace(pace_ws):
     content, art = pace_check(TODAY, "core-works", "server")
     assert content["weeks_left"] == 10 and content["process_weeks"] == 4
+    assert content["days_left"] == 74  # 2026-12-16 → 2027-02-28, "목표일까지 N일" 문장용 (CPA-82)
     assert content["in_progress"] == 3 and content["elapsed_ratio"] == 0.38
     assert content["pace_verdict"] == "unrealistic" and content["weekly_needed"] == 3.2
     assert "p_offer" not in content  # 합격 확률은 모델에 보내지 않는다 (CPA-39)
@@ -153,6 +154,80 @@ def test_code_overwrites_counts(pace_ws):
     content, _ = pace_check(TODAY, "core-works", "server")
     r = _run(pace_ws, _tool(), call("StrategyReport", report(applied_total=99, document_passed=99), "s1"))
     assert (r.applied_total, r.document_passed) == (content["applied_total"], content["document_passed"])
+
+
+# ---- 전략 전환 카드 문장 (CPA-82, eval S3-2·S3-3): 근거 수치 3개 + 겹치는 기술 ----
+
+def _skill_example(label):
+    """pace-strategy SKILL.md 예시 줄('- 좋음: "..."')의 따옴표 안 문장들."""
+    import re
+    text = (Path(__file__).resolve().parents[1] / "workspace/skills/pace-strategy/SKILL.md").read_text(encoding="utf-8")
+    return re.findall(rf'^- {label}: "([^"]+)"', text, flags=re.M)
+
+
+def _s3a_must_mention():
+    import json
+    from evals import dataset
+    steps = json.loads((dataset.REPO / "eval/scenarios/S3A/expected.json").read_text(encoding="utf-8"))["steps"]
+    return steps[0]["must_mention"]
+
+
+def _card(reason, decision_reason="직무를 넓히지 않기로 하셔서 제안을 접었어요."):
+    """채점되는 글(evals.record.claims): 최종 Decision.reason + 승인 카드 인자 JSON. 거절 뒤에는 카드 인자에만 남는다."""
+    from evals.record import claims
+    return claims({"decision": {"decision": "ACT", "reason": decision_reason},
+                   "approvals": [{"action": "propose_goal_change",
+                                  "args": {"field": "adjacent_roles", "value": ["ML Engineer", "MLOps"], "reason": reason}}]})
+
+
+def test_skill_example_has_all_scored_facts():
+    import re
+    from evals.code_checks import PROBABILITY
+    (good,) = _skill_example("좋음")
+    assert len(good) <= 110  # Decision.reason 한도(120자) 안에 들어가도록 스킬이 정한 길이
+    assert hooks.strip_odds(good) == (good, [])
+    assert _card(good).splitlines()[1].startswith("[승인 요청] propose_goal_change {")
+    for text in (good, _card(good).splitlines()[1]):  # Decision.reason 자리, 카드 인자만 남은 자리(거절 뒤)
+        missing = [m["label"] for m in _s3a_must_mention() if not any(re.search(pat, text) for pat in m["any"])]
+        assert missing == [] and not PROBABILITY.search(text)
+
+
+def test_skill_example_numbers_match_s3a_tool_values(tmp_path):
+    # 예시의 16일·서류 통과 1건·진행 중 0건은 S3A에서 도구가 실제로 주는 값이다
+    from evals import dataset
+    content, _ = pace_check("2027-01-13", workspace=dataset.prepare("S3A", tmp_path / "ws"))
+    assert (content["days_left"], content["weeks_left"]) == (16, 2)
+    assert (content["document_passed"], content["in_progress"]) == (1, 0)
+
+
+def test_example_frame_with_other_counts_is_not_stripped():
+    from evals.code_checks import PROBABILITY
+    (good,) = _skill_example("좋음")
+    before = "서류 통과 1건에 진행 중인 전형이 없어요"
+    assert before in good
+    other = good.replace(before, "서류 통과 0건에 진행 중인 전형이 1건이에요")
+    assert hooks.strip_odds(other) == (other, []) and not PROBABILITY.search(other)
+
+
+def test_percent_next_to_document_count_is_why_percent_is_banned():
+    from evals.code_checks import PROBABILITY
+    # strategist 문장이면 코드가 문장째 지운다 (스킬 "나쁨" 예시 포함)
+    for bad in [*_skill_example("나쁨"), "서류 합격 1건, 경과율 82%예요."]:
+        assert hooks.strip_odds(bad)[0] == "", bad
+    # 메인이 %로 바꿔 쓰면 strip_odds를 거치지 않고 채점(S3-6)에서 확률 표현으로 걸린다
+    assert PROBABILITY.search(_card("서류 합격 1건, 경과율 82%예요."))
+
+
+def test_shift_advice_with_facts_survives_hook(pace_ws):
+    (good,) = _skill_example("좋음")
+    content, _ = pace_check(TODAY)
+    r = _run(pace_ws, _tool(slug="", job=""), call("StrategyReport", report(
+        role_relation="other", verdict="STRATEGY_SHIFT", advice=good, document_passed=99, in_progress=99,
+        proposed_roles=["ML Engineer", "MLOps"], overlap_skills=["Python", "PyTorch", "모델 서빙"]), "s1"))
+    assert r.status == "OK" and r.verdict == "STRATEGY_SHIFT"
+    assert r.advice == good and r.overlap_skills == ["Python", "PyTorch", "모델 서빙"]
+    assert (r.document_passed, r.in_progress) == (content["document_passed"], content["in_progress"])
+    assert not any("합격 가능성 표현" in e.excerpt for e in r.evidence)
 
 
 # ---- 거절 반영: 다른 이벤트에서도 직무 확장을 다시 권하지 않는다 (eval S3 3-3) ----
