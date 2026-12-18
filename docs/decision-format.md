@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | `decision` | ACT · DEFER · SILENT | CPA-40 기준표 |
 | `rule` | 아래 사유 코드 | **항상 필수**(null 없음). ACT면 FIT·STRATEGY_SHIFT·SCHEDULE_CONFLICT |
-| `reason` | 120자 이내 | **사용자에게 그대로 보이는 사유.** 승인 카드 요약, 침묵 기록 "왜 안 알려줬어?" 칸 |
+| `reason` | 한두 문장 (길이 제한 없음, CPA-97) | **사용자에게 그대로 보이는 사유.** 승인 카드 요약, 침묵 기록 "왜 안 알려줬어?" 칸 |
 | `summary` | 문장 | 판단 과정의 상세 설명. 내부·로그·디버깅용 |
 | `evidence` | `[{path, excerpt}]` | 근거 파일(workspace 기준)과 그 안의 문장. 비우지 않는다(CPA-42) |
 | `draft_paths` | `[경로]` | `drafts/<이벤트 id>/` 아래 초안 |
