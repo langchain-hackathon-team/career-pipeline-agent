@@ -17,6 +17,7 @@ import os
 import re
 import threading
 import uuid
+from collections import Counter
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -29,6 +30,7 @@ from wsformat.load import FormatError, read_frontmatter
 from wsformat.schema import InboxEvent
 
 from . import executor, prompts
+from .subagents.hooks import track_retries
 
 EVENT_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 AgentFactory = Callable[[Path, Any], Any]
@@ -201,6 +203,10 @@ def _log_decision(workspace: Path, pend: dict, decision: dict | None, by: str = 
     body["evidence"] = body["evidence"] or []
     body["draft_paths"] = body["draft_paths"] or []
     body["reason"] = body["reason"] or ""
+    if pend.get("retries"):   # CPA-96: 형식은 그대로 두고 summary 끝에 적는다
+        counts = Counter(pend["retries"])
+        note = "구조화 출력 재시도 " + ", ".join(f"{n} {c}회" for n, c in counts.items())
+        body["summary"] = f"{body.get('summary') or ''} ({note})".strip()
     _log(workspace, {**_head(pend, "decision"), **body, "by": by})
 
 
@@ -276,7 +282,9 @@ def _start(event_id: str, workspace: Path, agent_factory: AgentFactory, checkpoi
     cfg = _config(pend)
     template = getattr(prompts, "EVENT_MESSAGE_TODAY", prompts.EVENT_MESSAGE)   # 오늘 날짜 칸이 생기면 자동으로 사용
     msg = template.format(path=f"/{rel}", today=today.isoformat()) + "\n" + _rejections_note(rel, Path(workspace))
-    state = agent.invoke({"messages": [{"role": "user", "content": msg}]}, {**cfg, "run_id": run_id})
+    with track_retries() as retries:
+        state = agent.invoke({"messages": [{"role": "user", "content": msg}]}, {**cfg, "run_id": run_id})
+    pend["retries"] = retries
     return _step(Path(workspace), agent, cfg, pend, state)
 
 
@@ -350,5 +358,7 @@ def _resume(event_id: str, decisions: dict[int, dict], workspace: Path, agent_fa
                                     today=date.fromisoformat(pend["today"]) if pend.get("today") else None)
     pend["history"].append([{"name": r["name"], **h, "result": res["status"]} for r, h, res in zip(reqs, hitl, results)])
     _log_approvals(Path(workspace), pend, reqs, human, results)
-    state = agent.invoke(Command(resume={"decisions": hitl}), cfg)
+    with track_retries() as retries:
+        state = agent.invoke(Command(resume={"decisions": hitl}), cfg)
+    pend["retries"] = [*pend.get("retries", []), *retries]
     return _step(Path(workspace), agent, cfg, pend, state)

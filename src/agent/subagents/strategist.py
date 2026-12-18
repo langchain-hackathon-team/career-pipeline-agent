@@ -4,7 +4,7 @@ from __future__ import annotations
 from agent import prompts
 
 from .common import READ_ONLY, SONNET, resolve_model, structured
-from .hooks import EvidenceRequired, PaceFromTool
+from .hooks import EvidenceRequired, PaceFromTool, StructuredOutputRetry
 from .reports import StrategyReport
 from .tools import make_tools
 
@@ -27,6 +27,6 @@ def spec(workspace=None, tools: dict | None = None) -> dict:
         "tools": [tools["compute_pace_tool"]],
         "skills": ["/skills/hiring-timeline/", "/skills/pace-strategy/"],
         "permissions": READ_ONLY,
-        "middleware": [PaceFromTool(), EvidenceRequired()],
+        "middleware": [StructuredOutputRetry(NAME), PaceFromTool(), EvidenceRequired()],
         "response_format": structured(model, StrategyReport),
     }

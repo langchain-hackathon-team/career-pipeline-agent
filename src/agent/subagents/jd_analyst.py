@@ -7,7 +7,7 @@ from __future__ import annotations
 from agent import prompts
 
 from .common import READ_ONLY, SONNET, resolve_model, structured
-from .hooks import EvidenceRequired, FitScore
+from .hooks import EvidenceRequired, FitScore, StructuredOutputRetry
 from .reports import FitReport
 
 NAME = "jd-analyst"
@@ -28,6 +28,6 @@ def spec(workspace=None, tools: dict | None = None) -> dict:
         "tools": [],  # 파일 읽기는 기본 도구. 요건 분할은 LLM이 한다(JD 형식 무관)
         "skills": ["/skills/fit-scoring/"],
         "permissions": READ_ONLY,
-        "middleware": [FitScore(workspace), EvidenceRequired()],
+        "middleware": [StructuredOutputRetry(NAME), FitScore(workspace), EvidenceRequired()],
         "response_format": structured(model, FitReport),
     }
