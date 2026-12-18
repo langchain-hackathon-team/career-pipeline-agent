@@ -149,10 +149,26 @@ def test_approval_text_hides_langgraph_default():
 
 # ---------- 화면이 뜨는지 (Streamlit AppTest, 데모 모드) ----------
 
-def test_streamlit_demo_renders_and_flows():
+def _entered(at):
+    """랜딩을 지나 브리핑 화면부터 시작(랜딩 자체는 test_streamlit_landing_then_briefing)."""
+    at.session_state["entered"] = True
+    return at
+
+
+def test_streamlit_landing_then_briefing():
     from streamlit.testing.v1 import AppTest
 
     at = AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30).run()
+    assert not at.exception
+    assert any("지원할 곳만 골라" in h.proto.body for h in at.get("html"))
+    assert not at.tabs   # 랜딩에서는 브리핑 탭이 아직 없다
+    next(b for b in at.button if b.label == "데모로 시작하기").click().run()
+    assert not at.exception and any("승인 대기" in t.label for t in at.tabs)
+
+def test_streamlit_demo_renders_and_flows():
+    from streamlit.testing.v1 import AppTest
+
+    at = _entered(AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30)).run()
     assert not at.exception
     next(b for b in at.button if b.label == "남은 메일 전부 도착").click().run()
     assert not at.exception
@@ -217,7 +233,7 @@ def test_action_rows_show_recipient_and_schedule_without_inventing():
 def test_streamlit_silence_filter_and_revisit_badge():
     from streamlit.testing.v1 import AppTest
 
-    at = AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30).run()
+    at = _entered(AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30)).run()
     next(b for b in at.button if b.label == "남은 메일 전부 도착").click().run()
     assert not at.exception
     pills = at.button_group(key="si-filter")
@@ -230,7 +246,7 @@ def test_streamlit_silence_filter_and_revisit_badge():
 def test_streamlit_shows_trace_panel():
     from streamlit.testing.v1 import AppTest
 
-    at = AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30).run()
+    at = _entered(AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30)).run()
     next(b for b in at.button if b.label == "남은 메일 전부 도착").click().run()
     assert not at.exception
     assert any(e.label.startswith("🧭 에이전트가 한 일") for e in at.expander)
@@ -267,7 +283,7 @@ def test_result_parts_badges_without_emoji():
 def test_streamlit_home_today_and_rule_help():
     pytest.importorskip("streamlit")
     from streamlit.testing.v1 import AppTest
-    at = AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30)
+    at = _entered(AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30))
     at.run()
     assert any("승인할 일이 없어요" in h.proto.body for h in at.get("html"))
     next(b for b in at.button if b.label == "남은 메일 전부 도착").click().run()
