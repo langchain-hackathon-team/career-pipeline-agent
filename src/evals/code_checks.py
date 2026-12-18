@@ -35,8 +35,8 @@ def _missing_calc(row: dict, want: dict) -> list[str]:
     missing = []
     for c in want.get("calc", []):
         ok = _has_date(text, c["date"]) if "date" in c else re.search(rf"(?<!\d){c['hours']}\s*(h|시간)", text)
-        if not ok:
-            missing.append(c["label"])
+        if not ok:    # name the expected value: a wrong value and an absent one read the same otherwise
+            missing.append(f"{c['label']} {c.get('date') or str(c['hours']) + '시간'}")
     return missing
 
 

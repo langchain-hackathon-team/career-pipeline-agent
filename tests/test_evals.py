@@ -413,3 +413,11 @@ def test_ragas_judge_request_and_parsing(monkeypatch):
     assert all(k["model"] == "gpt-4o-mini" and k["temperature"] == 0 for k in sent)
     assert judge.prompts.JUDGE_SYSTEM in json.dumps(sent[0]["messages"], ensure_ascii=False)
     assert os.environ["RAGAS_DO_NOT_TRACK"] == "true"
+
+
+def test_s3_remaining_period_accepts_weeks_but_not_process_length():
+    # Real phrasings from the 12/18 run; "전형 2주" is the J posting's process length, not time left
+    pats = json.loads((dataset.REPO / "eval/scenarios/S3A/expected.json").read_text(encoding="utf-8"))["steps"][0]["must_mention"][0]["any"]
+    hit = lambda s: any(re.search(p, s) for p in pats)  # noqa: E731
+    assert all(map(hit, ["구직 마감까지 2주 남았고", "2027-01-29까지 2주인데", "목표일(1/29)까지 2주", "목표일까지 16일"]))
+    assert not hit("전형 2주(서류→원데이 면접)")
