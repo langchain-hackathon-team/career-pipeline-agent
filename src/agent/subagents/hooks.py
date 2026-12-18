@@ -70,7 +70,26 @@ class RecipientFromEvent(AgentMiddleware):
 # ---------- 일정 조율 초안 검사 (CPA-51) ----------
 
 SLOTS_PLACEHOLDER = "{{SLOTS}}"
-_TIME = re.compile(r"(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)")
+_TIME = re.compile(r"(?:(오전|오후)\s*)?(?<!\d)([01]?\d|2[0-3]):([0-5]\d)(?!\d)")
+_RANGE_SEP = re.compile(r"\s*[~\-–～]\s*")
+
+
+def times_24h(text: str) -> set[str]:
+    """본문의 시각을 24시간 HH:MM으로 (CPA-73). "오후 2:00 ~ 3:00"은 14:00·15:00.
+
+    - 오후 1~11시는 +12, 오후 12시는 12시, 오전 12시는 0시
+    - 오전/오후가 없는 시각이 바로 앞 시각과 범위 기호(~, -)로만 이어지면 앞의 오전/오후를 따른다
+    """
+    out, prev_end, prev_meridiem = set(), None, None
+    for m in _TIME.finditer(text):
+        meridiem, h, mm = m.group(1), int(m.group(2)), m.group(3)
+        if meridiem is None and prev_end is not None and _RANGE_SEP.fullmatch(text[prev_end:m.start()]):
+            meridiem = prev_meridiem
+        if meridiem and 1 <= h <= 12:
+            h = (h % 12) + (12 if meridiem == "오후" else 0)
+        out.add(f"{h:02d}:{mm}")
+        prev_end, prev_meridiem = m.end(), meridiem
+    return out
 _WEEKDAY_KO = "월화수목금토일"
 
 
@@ -191,7 +210,7 @@ class ScheduleGuard(AgentMiddleware):
         others = _other_company_names(result.exclude_company, self.workspace)
         for f in files:
             text = f.read_text(encoding="utf-8")
-            bad = sorted({f"{int(h):02d}:{m}" for h, m in _TIME.findall(text)} - allowed)
+            bad = sorted(times_24h(text) - allowed)
             if bad:
                 return need_info(f"초안에 대체 일시가 아닌 시각이 있음: {', '.join(bad)}")
             leaked = [n for n in others if n in text]

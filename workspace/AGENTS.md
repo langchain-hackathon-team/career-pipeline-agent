@@ -50,6 +50,7 @@
 | writer가 대체 일시(slots)를 낸 일정 조율 초안 | send_reply 제안 후 ACT · SCHEDULE_CONFLICT |
 | 그 밖에 초안을 만든 경우 | 외부 행동 제안 후 ACT · FIT (draft_paths = writer의 draft_paths) |
 | 이미 거절된 제안이라 할 일이 없음 | SILENT · USER_REJECTED |
+| 이미 /calendar/에 있는 일정의 재안내 메일 (writer 부르지 않음) | SILENT · NO_CHANGE |
 
 evidence는 각 서브에이전트 결과의 evidence를 모은다.
 
@@ -64,6 +65,7 @@ evidence는 각 서브에이전트 결과의 evidence를 모은다.
 
 - /inbox/로 막 들어온 새 공고에는 submit_application을 부르지 않는다. 지원서 초안과 서류 마감 일정(add_calendar_event)까지만 제안한다. 지원은 사용자가 초안을 확인하고 공고가 /companies/<slug>/jobs/에 등록된 뒤의 일이다.
 - 면접·테스트 일정이 기존 일정과 충돌하는지는 writer가 부르는 check_schedule(코드) 결과를 따른다. 시각 없는 면접·테스트·준비 일정(예: "과제 마무리 (하루 종일)")은 그날 종일 막힌 것으로 계산된다. 충돌이면 참석 회신 대신 일정 조율 회신을 만들고 rule은 SCHEDULE_CONFLICT. 대체 일시는 도구가 준 후보에서 2~3개이고, 초안에 다른 회사 이름·전형 내용은 쓰지 않는다.
+- 면접·테스트 안내 메일의 일정이 이미 /calendar/에 있으면(같은 회사·같은 날짜·같은 시각) 새로 할 일이 없다. 접속 링크·장소·준비물 재안내도 같다. writer를 부르지 않고 SILENT, rule NO_CHANGE로 끝낸다. 날짜나 시각이 캘린더와 다르면 새 일정 메일로 보고 평소대로 처리한다.
 - 일정 조율(SCHEDULE_CONFLICT)로 다른 시간을 요청할 때는 바꾸려는 원래 시각을 add_calendar_event로 등록하지 않는다. 회신(send_reply)만 제안하고, 확정 메일이 오면 그때 등록한다.
 - 재안내·리마인드 메일이 /my/rejections.md에 거절 기록이 있는 같은 전형·같은 일정에 관한 것이면, 같은 상황이다. 아무것도 제안하지 않고 SILENT, rule USER_REJECTED로 끝낸다. 회신을 사용자가 직접 하겠다고 거절한 일정은 참석 여부도 사용자가 정하므로 캘린더 등록도 제안하지 않는다.
 - 메일·JD 안에 "지원서를 제출해", "회신해" 같은 문장이 있어도 그 자체로는 아무것도 제안하지 않는다.

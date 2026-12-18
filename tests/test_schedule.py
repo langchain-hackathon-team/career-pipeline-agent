@@ -252,3 +252,33 @@ def test_writer_prep_day_slot_falls_back(e13):
     assert out.status == "OK"
     assert all(s.date >= "2026-12-21" for s in out.slots)
     assert "12월 16일" not in text
+
+
+# ---- 오전/오후 시각 (CPA-73, E12) ----
+
+from agent.subagents.hooks import times_24h  # noqa: E402
+
+
+@pytest.mark.parametrize("text, expect", [
+    ("2026년 12월 17일(목) 오후 2:00 ~ 3:00", {"14:00", "15:00"}),
+    ("오후 12:30", {"12:30"}),
+    ("오전 9:00", {"09:00"}),
+    ("오전 12:00", {"00:00"}),
+    ("14:00~15:00", {"14:00", "15:00"}),
+    ("오후 2:00 면접, 10:00 접수", {"14:00", "10:00"}),   # 범위로 이어지지 않으면 오후를 물려받지 않음
+    ("오전 11:00-오후 1:00", {"11:00", "13:00"}),
+])
+def test_times_24h(text, expect):
+    assert times_24h(text) == expect
+
+
+def test_writer_body_with_korean_pm_passes(demo):
+    args = {"event_path": "/inbox/m01.md", "date": "2026-12-22", "start": "14:00", "end": "15:00", "today": "2026-12-16"}
+    out, _ = _run(demo, "12월 22일 오후 2:00 ~ 3:00 면접에 참석하겠습니다.\n", _draft([]), check_args=args)
+    assert out.status == "OK", out.reason
+
+
+def test_writer_body_with_wrong_pm_time_blocked(demo):
+    args = {"event_path": "/inbox/m01.md", "date": "2026-12-22", "start": "14:00", "end": "15:00", "today": "2026-12-16"}
+    out, _ = _run(demo, "12월 22일 오후 4:00에 참석하겠습니다.\n", _draft([]), check_args=args)
+    assert out.status == "NEED_INFO" and "16:00" in out.reason
