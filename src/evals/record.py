@@ -16,7 +16,7 @@ from typing import Any
 from langchain_core.callbacks import BaseCallbackHandler
 from langgraph.checkpoint.memory import InMemorySaver
 
-from agent import replay, session
+from agent import pregate, replay, session
 from agent.build import APPROVAL_TOOLS
 
 from . import dataset
@@ -84,9 +84,12 @@ def _run_step(sid: str, step: dict, ws: Path, out: Path, agent_factory, checkpoi
     if not row["skipped"]:
         user = replay.reject_all(step["reject_message"]) if step.get("user") == "reject" else replay.approve_all
         try:
+            # CPA-110: the pre-gate intake runs outside the main agent, so its model calls get the same Recorder
+            reader = (pregate.make_reader({"callbacks": [rec]}) if agent_factory is session.default_agent_factory
+                      else None)
             res = replay.handle_event(
                 eid, step["today"], workspace=ws, decide=rec.decide(user, eid, ws), checkpointer=checkpointer,
-                agent_factory=lambda w, c: agent_factory(w, c).with_config(callbacks=[rec]))
+                agent_factory=lambda w, c: agent_factory(w, c).with_config(callbacks=[rec]), facts_reader=reader)
             row["decision"] = res.get("decision")
             if res.get("status") == "error":    # replay turned an agent crash into a fallback DEFER (CPA-72)
                 row["error"] = res.get("error") or "agent error"

@@ -1,5 +1,5 @@
 """에이전트·서브에이전트 시스템 프롬프트와 description의 단일 출처 (CLAUDE.md "프롬프트 단일 출처").
-변경: 2026-12-18 CPA-93 서브에이전트에서 숨긴 파일 도구 안내(SUBAGENT_TOOL_HIDDEN) 추가 / 이전: CPA-101 add_calendar_event: 서류 마감처럼 시각이 하나뿐이면 start만 넣고 end는 비운다, CPA-92 메인 고정분 축소(메인 memory 틀·숨긴 도구 안내 추가)
+변경: 2026-12-19 CPA-110 사전 판정에서 메인 밖 intake에 주는 첫 메시지(PREGATE_INTAKE_TASK) 추가 / 이전: CPA-93 서브에이전트에서 숨긴 파일 도구 안내(SUBAGENT_TOOL_HIDDEN) 추가, CPA-101 add_calendar_event: 서류 마감처럼 시각이 하나뿐이면 start만 넣고 end는 비운다
 
 코드 파일에는 프롬프트 문자열을 직접 쓰지 않고 여기 상수를 참조한다.
 스킬 본문(workspace/skills/*/SKILL.md)과 구조화 출력 Field(description=...)는 예외.
@@ -36,6 +36,9 @@ INTAKE_PROMPT = """너는 접수 담당이다. 이벤트 파일 하나를 읽고
 - 회사·공고를 특정할 수 없으면 status=NEED_INFO, reason에 무엇이 없는지 적는다.
 - evidence에는 읽은 파일 경로와 근거 문장을 적는다.
 """ + _COMMON
+
+# 사전 판정(CPA-110): 메인 밖에서 intake를 한 번 돌릴 때의 첫 메시지. 메인이 intake에게 주는 task와 같은 내용이다.
+PREGATE_INTAKE_TASK = "이벤트 파일: {path}\n오늘 날짜: {today}\n이 이벤트의 사실을 EventFacts로 정리해 주세요."
 
 # ---- gatekeeper ----
 
