@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from . import replay, session
+from common.console import use_utf8_output
 
 REPO = Path(__file__).resolve().parents[2]
 SCENARIOS = REPO / "tests" / "scenarios"
@@ -114,6 +115,7 @@ def summary(rows: list[dict]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    use_utf8_output()   # 한국어 Windows(cp949)에서 출력 때문에 죽지 않게 (CPA-106)
     ap = argparse.ArgumentParser(description="회귀 시나리오 일괄 실행 (CPA-8)")
     ap.add_argument("ids", nargs="*", help="예: E01 E07 (생략하면 전부)")
     ap.add_argument("--scenarios", default=str(SCENARIOS))

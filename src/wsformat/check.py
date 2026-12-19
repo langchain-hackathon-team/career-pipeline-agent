@@ -10,6 +10,8 @@ from pathlib import Path
 
 from pydantic import BaseModel, ValidationError
 
+from common.console import use_utf8_output
+
 from .load import DEFAULT_ROOT, FormatError, read_frontmatter
 from .schema import (SLUG, Application, CalendarWeek, Company, EssaysMeta, Goal, InboxEvent, Job, Mail,
                      ResumeMeta)
@@ -89,6 +91,7 @@ def check(root: Path = DEFAULT_ROOT) -> list[str]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    use_utf8_output()   # 한국어 Windows(cp949)에서 출력 때문에 죽지 않게 (CPA-106)
     argv = sys.argv[1:] if argv is None else argv
     root = Path(argv[0]) if argv else DEFAULT_ROOT
     errors = check(root)

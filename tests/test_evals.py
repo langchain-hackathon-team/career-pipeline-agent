@@ -205,7 +205,7 @@ def test_crashed_step_is_reported_as_incomplete_not_failed(tmp_path):
     rep = run_all(tmp_path, IDEAL | {"s4-2": RuntimeError("API down")}, ids=["S4"])
     assert rep["scenarios"]["S4"]["status"] == "미완료"
     assert "API down" in rep["errors"][0]
-    record = json.loads((tmp_path / "S4/r1/record.json").read_text())
+    record = json.loads((tmp_path / "S4/r1/record.json").read_text(encoding="utf-8"))
     assert record["steps"][2]["decision"]["decision"] == "DEFER"    # later steps still ran
 
 

@@ -40,6 +40,7 @@ from wsformat.schema import Mail
 
 from . import records, session
 from .trace import RunTrace, summarize, write_trace
+from common.console import use_utf8_output
 
 MAX_REVISITS = 2          # DEFER 재검토 상한 (첫 판단 + 2번)
 MAX_ROUNDS = 5            # 한 이벤트에서 승인 대기 → 재개를 반복하는 최대 횟수 (무한 루프 방지)
@@ -323,6 +324,7 @@ def replay_inbox(workspace: Path, today: date | str, *, decide: Decider = approv
 
 
 def main(argv: list[str] | None = None) -> int:
+    use_utf8_output()   # 한국어 Windows(cp949)에서 출력 때문에 죽지 않게 (CPA-106)
     ap = argparse.ArgumentParser(description="inbox 이벤트 재생 (CPA-8)")
     ap.add_argument("--workspace", default="workspace")
     ap.add_argument("--today", default=date.today().isoformat(),

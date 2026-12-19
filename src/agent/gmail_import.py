@@ -36,6 +36,7 @@ from ingest.privacy import mask_pii
 from rules.checks import find_company
 from rules.workspace import body_hash
 from wsformat.schema import InboxEvent
+from common.console import use_utf8_output
 
 SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 KST = timezone(timedelta(hours=9))
@@ -242,6 +243,7 @@ def from_env() -> GoogleGmailClient | None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    use_utf8_output()   # 한국어 Windows(cp949)에서 출력 때문에 죽지 않게 (CPA-106)
     ap = argparse.ArgumentParser(description="Gmail 채용 메일을 inbox 이벤트로 가져오기 (CPA-63, 읽기 전용)")
     ap.add_argument("--workspace", default="workspace")
     ap.add_argument("--label", default=None, help="Gmail 라벨 이름 (생략하면 GMAIL_LABEL)")

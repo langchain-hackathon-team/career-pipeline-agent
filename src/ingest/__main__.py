@@ -3,9 +3,11 @@ import argparse
 import sys
 
 from dotenv import load_dotenv
+from common.console import use_utf8_output
 
 
 def main(argv: list[str] | None = None) -> int:
+    use_utf8_output()   # 한국어 Windows(cp949)에서 출력 때문에 죽지 않게 (CPA-106)
     parser = argparse.ArgumentParser(prog="python -m ingest", description="이력서(PDF·Word·한글)를 resume.md로 변환")
     parser.add_argument("source", help=".pdf / .docx / .hwp / .hwpx 파일")
     parser.add_argument("-o", "--out", help="resume.md 출력 경로 (기본: workspace/my/resume.md, essays.md는 같은 폴더)")
