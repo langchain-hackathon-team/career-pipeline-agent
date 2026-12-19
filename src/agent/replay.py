@@ -11,8 +11,9 @@
 - DEFER 는 옮기지 않고 해시도 남기지 않는다. revisit_at 이 되면 다시 판단한다(CPA-62 결정 12/16):
   중복 검사에 걸리지 않고, 판단 로그에 같은 event 의 새 줄이 생기며, 재검토는 MAX_REVISITS 번까지.
   revisit_at 은 앞 10자(YYYY-MM-DD)만 읽고, 없으면 판단한 날 다음날에 다시 본다 (CPA-72 D-1).
-- 같은 원문 사전 차단 (CPA-72 D-6): 에이전트를 부르기 전에 check_duplicate 가 같은 원문(rule=DUPLICATE)을 찾으면
-  SILENT 로 기록(by=gate)하고 보관한다. 이미 지원한 공고 같은 그 밖의 판단은 에이전트(gatekeeper)가 한다.
+- 사전 차단 (CPA-72 D-6, CPA-84): session.start_event 가 에이전트를 부르기 전에 check_duplicate 로 같은 원문
+  (DUPLICATE)·이미 지원했거나 마감된 공고(CLOSED)를 SILENT(by=gate)로 끝낸다. 재생은 그 결과를 보관만 한다.
+  그 밖의 판단은 에이전트(gatekeeper)가 한다.
 - 실패해도 멈추지 않는다 (CPA-72 D-1): 모델 오류나 Decision 없음은 그 이벤트만 DEFER(INSUFFICIENT_EVIDENCE,
   by=gate, revisit_at=다음날)로 기록하고 inbox 에 남긴다. 다음 이벤트는 계속 처리한다.
 - 재시도 정책 (CPA-58): 일시 오류(429·5xx·연결)는 모델 SDK 가 그 자리에서 재시도한다(max_retries 기본 2).
@@ -34,7 +35,7 @@ from typing import Any, Callable
 
 import yaml
 
-from rules.checks import check_duplicate, find_company, read_event
+from rules.checks import find_company, read_event
 from rules.workspace import body_hash
 from wsformat.schema import Mail
 
@@ -188,9 +189,6 @@ def handle_event(event_id: str, today: date | str, *, workspace: Path, decide: D
     끝나면(실패 포함) 승인 대기가 아닌 체크포인트 thread를 지운다 (CPA-91, record_trace 뒤).
     """
     ws = Path(workspace)
-    dup = _duplicate(event_id, ws)
-    if dup is not None:
-        return dup   # 에이전트를 부르지 않아 체크포인트가 생기지 않음
     try:
         return _run(event_id, today, ws, decide, agent_factory, checkpointer)
     finally:
@@ -220,6 +218,10 @@ def _run(event_id: str, today: date | str, ws: Path, decide: Decider, agent_fact
         return _fallback_defer(event_id, today, ws, f"처리 중 오류({type(e).__name__}): {e}"[:300],
                                needs_human=_permanent(e))
     decision = res.get("decision") or {}
+    if res.get("by") == "gate":   # 사전 차단: 에이전트를 부르지 않아 실행 기록이 없다
+        res.update(usage=None, updated=None, archived=archive_event(
+            event_id, workspace=ws, decision=decision, processed=decision.get("rule") == "DUPLICATE"))
+        return res
     if not decision.get("decision"):
         return _fallback_defer(event_id, today, ws, "에이전트가 판단(Decision)을 내지 않았습니다", res)
     try:
@@ -254,18 +256,6 @@ def _done(row: dict, status: str = "done", **extra) -> dict:
     return {"status": status, "event": row["event"], "event_id": Path(row["event"]).stem, "thread_id": row["thread_id"],
             "approvals": [], "decision": {k: row.get(k) for k in keys}, "history": [], "usage": None, "updated": None,
             "archived": None, **extra}
-
-
-def _duplicate(event_id: str, ws: Path) -> dict | None:
-    """같은 원문이면 에이전트를 부르지 않고 SILENT·DUPLICATE 로 끝낸다. 재검토 중인 DEFER 는 원문 해시를 남기지 않아 걸리지 않는다."""
-    g = check_duplicate(session.event_rel(event_id), workspace=ws)
-    if not (g.blocked and g.rule == "DUPLICATE"):
-        return None
-    row = _gate_row(event_id, {"_ws": str(ws), "decision": "SILENT", "rule": "DUPLICATE", "reason": g.reason,
-                               "summary": "같은 원문을 이미 처리해 에이전트를 부르지 않음",
-                               "evidence": [{"path": p, "excerpt": g.reason} for p in g.evidence]})
-    decision = _done(row)["decision"]
-    return _done(row, archived=archive_event(event_id, workspace=ws, decision=decision, processed=True))
 
 
 def _fallback_defer(event_id: str, today: date | str, ws: Path, why: str, res: dict | None = None,
