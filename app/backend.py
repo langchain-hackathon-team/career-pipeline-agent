@@ -283,6 +283,19 @@ def resolve_today(text: Any, default: str) -> tuple[str, bool]:
         return date.fromisoformat(default).isoformat(), False
 
 
+def arrival_note(r: dict | None, subject: str) -> str | None:
+    """메일 도착 뒤 알림 목록에 넣을 줄 (CPA-124). 승인 요청과, 승인할 것 없이 ACT로 끝난 결과(합격·불합격 같은 알림 전용).
+    SILENT·DEFER 는 알리지 않는다(알림 제외 내역에만)."""
+    if not r:
+        return None
+    if r.get("status") == "waiting_approval":
+        return f"🔔 승인 요청: {subject}"
+    if r.get("status") == "done" and (r.get("decision") or {}).get("decision") == "ACT":
+        reason = ((r.get("decision") or {}).get("reason") or "").strip()
+        return f"📬 알림: {subject}" + (f" · {reason[:80]}" if reason else "")
+    return None
+
+
 def approval_text(a: dict) -> str:
     """승인 요청 한 줄 설명. LangGraph 기본 문구(영어 'Tool execution requires approval …')는 숨기고 인자로 한국어 문장을 만든다."""
     desc = (a.get("description") or "").strip()

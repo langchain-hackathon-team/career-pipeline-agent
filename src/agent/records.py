@@ -23,7 +23,9 @@ from wsformat.load import read_frontmatter
 from wsformat.schema import Application, Company, InboxEvent, Job
 
 STAGES = ["document", "test", "interview1", "interview2", "final", "offer"]
+OFFER_WORDS = ("최종 합격", "최종합격", "처우", "입사 제안", "오퍼")   # 최종 합격 안내 (CPA-124)
 STAGE_WORDS = [  # 날짜의 meaning에 이 말이 있으면 그 단계 (위에서부터 먼저 맞는 것)
+    ("offer", OFFER_WORDS),
     ("final", ("최종", "임원")),
     ("interview2", ("2차 면접", "2차면접", "2차")),
     ("interview1", ("1차 면접", "1차면접", "면접")),
@@ -79,6 +81,12 @@ def register_job(event_id: str, ev: InboxEvent, body: str, source_hash: str, fac
     return path
 
 
+def _is_offer(facts: dict) -> bool:
+    """최종 합격 안내인지: intake 요약이나 날짜 설명에 최종 합격 표현이 있으면."""
+    texts = [facts.get("summary") or ""] + [(d or {}).get("meaning") or "" for d in facts.get("dates") or []]
+    return any(w in t for t in texts for w in OFFER_WORDS)
+
+
 def _stage_from(facts: dict) -> tuple[str | None, date | None]:
     """메일에 나온 날짜들 중 가장 이른 전형 일정의 단계와 날짜."""
     best: tuple[str | None, date | None] = (None, None)
@@ -110,17 +118,22 @@ def update_application(event_id: str, facts: dict, decision: dict | None, today:
 
     if kind == "mail_reject":
         app.result, note = "rejected", "불합격 안내"
+    elif kind == "mail_pass" and _is_offer(facts):
+        app.stage, app.result, note = "offer", "offer", "최종 합격 안내"   # CPA-124: 날짜가 없어도 기록
     else:
         stage, when = _stage_from(facts)
         if stage is None or when is None:
-            return None
-        if STAGES.index(stage) > STAGES.index(app.stage):
-            app.stage = stage
-        if decision.get("rule") == "SCHEDULE_CONFLICT":
-            note = f"{when.isoformat()} 일정 조율 요청"
+            if kind != "mail_pass":
+                return None
+            note = "합격 안내 (다음 일정 미정)"   # CPA-124: 날짜 없는 합격 메일도 진행 기록에 남긴다(단계는 그대로)
         else:
-            app.next_step_at = when
-            note = f"{when.isoformat()} 일정 안내"
+            if STAGES.index(stage) > STAGES.index(app.stage):
+                app.stage = stage
+            if decision.get("rule") == "SCHEDULE_CONFLICT":
+                note = f"{when.isoformat()} 일정 조율 요청"
+            else:
+                app.next_step_at = when
+                note = f"{when.isoformat()} 일정 안내"
     app.updated = today
     summary = (facts.get("summary") or note).replace("|", "/").replace("\n", " ")
     row = f"| {today.isoformat()} | {app.stage} | {summary} ({event_id}) |"
