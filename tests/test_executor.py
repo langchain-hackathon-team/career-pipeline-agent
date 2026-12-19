@@ -281,3 +281,17 @@ def test_replace_without_existing_item_is_refused(ws):
     _, res = executor.apply("e07", [req], [{"type": "approve"}], workspace=ws, today=TODAY)
     assert res[0]["status"] == "refused" and "바꿀 기존 일정이 없습니다" in res[0]["detail"]
     assert not (ws / "calendar" / "2026-W51.md").exists()
+
+
+def test_calendar_on_without_google_libs_refuses_with_install_hint(ws, monkeypatch):
+    """CPA-107: CALENDAR_SYNC=google인데 [calendar] 의존성이 없으면 traceback 대신 설치 안내로 그 행동만 refused."""
+    from agent import calendar_sync
+
+    monkeypatch.setenv("CALENDAR_SYNC", "google")
+    monkeypatch.setenv("GOOGLE_CALENDAR_ID", "demo@group.calendar.google.com")
+    monkeypatch.setattr(calendar_sync, "missing_google_libs", lambda: ["googleapiclient"])
+    req = _req("add_calendar_event", {"date": "2026-12-18", "kind": "interview", "company": "core-works",
+                                      "title": "1차 면접", "start": "14:00", "end": "15:00"})
+    _, res = executor.apply("e07", [req], [{"type": "approve"}], workspace=ws, today=TODAY)
+    assert res[0]["status"] == "refused"
+    assert calendar_sync.INSTALL_HINT in res[0]["detail"] and "CALENDAR_SYNC" in res[0]["detail"]

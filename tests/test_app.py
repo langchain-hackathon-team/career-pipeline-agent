@@ -307,7 +307,8 @@ def test_streamlit_home_today_and_rule_help():
     assert not at.exception
     bodies = [h.proto.body for h in at.get("html")]
     assert any("지금 할 일" in b and "그 밖에 승인 대기 1건" in b for b in bodies)
-    assert any("조용히 넘긴 메일 7건" in b for b in bodies)
+    assert any("알림 제외한 메일 7건" in b for b in bodies)
+    assert any(" 외 4건" in b for b in bodies)   # 상위 3개 규칙(각 1건) + 나머지 4건 = 7 (CPA-107)
     assert any(e.label.startswith("알림 제외 규칙") for e in at.expander)
     assert any('title="NO_CHANGE">변경 없음</span>' in b for b in bodies)   # 타임라인 규칙 배지는 한국어(코드는 title)
     draft = [t for t in at.text_input if t.key == "tx-demo-e07-0-draft_path"]

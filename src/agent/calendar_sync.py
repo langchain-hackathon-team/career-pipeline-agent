@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import importlib.util
 import os
 import time
 from datetime import date, datetime, timedelta
@@ -228,10 +229,22 @@ class GoogleCalendarClient:
         self._run(lambda: self._events().delete(calendarId=self.calendar_id, eventId=event_id))
 
 
+GOOGLE_LIBS = ("googleapiclient", "google_auth_oauthlib")   # pyproject [calendar] (Gmail 가져오기도 같이 쓴다)
+INSTALL_HINT = 'pip install -c requirements.lock.txt -e ".[calendar]"'
+
+
+def missing_google_libs() -> list[str]:
+    """구글 연동에 필요한데 설치되지 않은 패키지 이름. 연동을 켰을 때만 확인한다 (CPA-107)."""
+    return [m for m in GOOGLE_LIBS if importlib.util.find_spec(m) is None]
+
+
 def from_env() -> CalendarClient | None:
     """CALENDAR_SYNC=google 이면 구글 클라이언트, 아니면 None(연동 꺼짐: md만)."""
     if (os.environ.get("CALENDAR_SYNC") or "").strip().lower() != "google":
         return None
+    if missing := missing_google_libs():   # traceback 대신 설치 안내 (CPA-107)
+        raise CalendarRefused(f"구글 캘린더 연동 라이브러리가 없습니다({', '.join(missing)}). {INSTALL_HINT}로 설치하거나 "
+                              ".env의 CALENDAR_SYNC를 비우세요(그러면 md 캘린더에만 기록)")
     cal = (os.environ.get("GOOGLE_CALENDAR_ID") or "").strip()
     if not cal:
         raise CalendarRefused("CALENDAR_SYNC=google 이지만 GOOGLE_CALENDAR_ID가 비어 있습니다")
