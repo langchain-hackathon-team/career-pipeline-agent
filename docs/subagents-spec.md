@@ -6,11 +6,23 @@
 
 ## 원칙
 
-1. 이벤트 원문(`/inbox/*.md`)은 intake만 읽는다. 외부 행동 도구를 가진 메인은 원문 대신 `EventFacts`를 본다(E12).
+1. 이벤트 원문(`/inbox/*.md`)을 판단 근거로 읽는 것은 intake다. 외부 행동 도구를 가진 메인은 원문 대신 `EventFacts`를 본다(E12). writer(회신 대상 확인)와 jd-analyst(새 공고 원문)는 이번 이벤트 원문만 읽는다. 아래 "읽기 경계"를 코드가 강제한다(CPA-115).
 2. 정답이 하나인 판정은 코드가 한다. 침묵 규칙 6개(중복·닫힘 → 거절 기록 → 쿨타임 → 전형 기간 → 준비 시간 → 주간 여력, 거절 기록은 CPA-80, 준비 시간은 CPA-76이며 rule=TIMELINE)는 `run_gate`가 순서대로 실행하고, gatekeeper의 최종 출력은 훅이 도구 결과에서 그대로 옮긴다.
 3. 모든 서브에이전트는 `tools`를 명시한다. 비워 두면 메인의 도구(`send_reply` 등)를 물려받기 때문이다.
 4. 쓰기는 writer의 `/drafts/**`뿐이다. 나머지는 쓰기 전부 금지(`permissions`).
 5. 결과는 `reports.py`의 Report로 돌아온다. 근거가 부족하면 `status="NEED_INFO"`, 메인은 이를 `Decision.decision="DEFER"`로 옮긴다.
+
+## 읽기 경계와 실행 예산 (CPA-115)
+
+| 에이전트 | 읽을 수 있는 곳 | 막는 방법 | 모델 호출 상한 |
+| --- | --- | --- | --- |
+| 메인 | `/inbox/` 밖 전부 | `MAIN_PERMISSIONS` read deny `/inbox/**` | 이벤트(thread)당 25회 (`build.MAIN_MODEL_CALLS`) |
+| intake | 전부 (원문 읽기가 일) | 쓰기 금지만 | 위임 1회당 12회 (`subagents.SUBAGENT_MODEL_CALLS`) |
+| gatekeeper · strategist | `/inbox/` 밖 전부 (strategist는 페이스 계산에 모든 회사의 지원 현황이 필요) | `READ_ONLY_NO_INBOX` | 위임 1회당 12회 |
+| writer · jd-analyst | 이번 이벤트의 회사 폴더, `/my/`, `/calendar/`, `/skills/`, 이번 이벤트의 `/inbox/<id>.md`·`/drafts/<id>/`, 폴더 목록(`/`, `/companies`) | `ScopeGuard`(hooks.py): 위임 문장에서 이벤트·회사를 찾아 `read_file`·`ls` 경로 검사. 못 찾으면 검사하지 않고 경고 | 위임 1회당 12회 |
+
+- 상한은 `runs/eval` 실측(메인 p95 11·최대 13, 서브에이전트 최대 8)의 약 2배다. 넘으면 `ModelCallLimitExceededError`가 나고, 재생은 그 이벤트만 DEFER(다음날 다시 봄), 화면은 오류 안내를 띄운다.
+- 규칙 도구(`run_gate` 등)와 코드 훅(미리 읽기 포함)은 파일을 Python으로 읽으므로 이 경계의 대상이 아니다.
 
 ## 서브에이전트
 

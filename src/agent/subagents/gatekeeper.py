@@ -7,7 +7,7 @@ from agent.guard import GATEKEEPER_HIDDEN_TOOLS, ToolFilter
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import ToolMessage
 
-from .common import HAIKU, READ_ONLY, resolve_model
+from .common import HAIKU, READ_ONLY_NO_INBOX, resolve_model
 from .reports import GateReport, require_evidence
 from .tools import make_tools
 
@@ -46,7 +46,7 @@ def spec(workspace=None, tools: dict | None = None) -> dict:
         "system_prompt": SYSTEM_PROMPT,
         "model": resolve_model(NAME, DEFAULT_MODEL),
         "tools": [tools["run_gate"]],
-        "permissions": READ_ONLY,
+        "permissions": READ_ONLY_NO_INBOX,
         # response_format 대신 훅이 structured_response를 채운다 (모델 출력 토큰도 줄어듦)
         "middleware": [ToolFilter(GATEKEEPER_HIDDEN_TOOLS, prompts.SUBAGENT_TOOL_HIDDEN),  # CPA-93
                        GateResultFromTool()],

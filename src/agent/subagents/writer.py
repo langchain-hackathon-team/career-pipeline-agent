@@ -5,7 +5,7 @@ from agent import prompts
 from agent.guard import WRITER_HIDDEN_TOOLS, ToolFilter
 
 from .common import DRAFTS_ONLY, SONNET, resolve_model, structured
-from .hooks import EvidenceRequired, PrefillReads, PrepGuard, RecipientFromEvent, ScheduleGuard, StructuredOutputRetry
+from .hooks import EvidenceRequired, PrefillReads, PrepGuard, RecipientFromEvent, ScheduleGuard, ScopeGuard, StructuredOutputRetry
 from .reports import DraftReport
 from .tools import make_tools
 
@@ -32,6 +32,6 @@ def spec(workspace=None, tools: dict | None = None) -> dict:
         # CPA-102: 이벤트 원문과 종류별 my/ 파일(공고: resume·essays·preferences, 메일: preferences)을 미리 넣는다
         "middleware": [StructuredOutputRetry(NAME), ToolFilter(WRITER_HIDDEN_TOOLS, prompts.SUBAGENT_TOOL_HIDDEN),  # CPA-96 retry, CPA-93 filter
                        PrefillReads(NAME, workspace, DRAFTS_ONLY), ScheduleGuard(workspace), PrepGuard(workspace), RecipientFromEvent(workspace),
-                       EvidenceRequired()],
+                       EvidenceRequired(), ScopeGuard(NAME, workspace)],  # CPA-115: no other company's files
         "response_format": structured(model, DraftReport),
     }

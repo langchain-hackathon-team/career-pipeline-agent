@@ -1,5 +1,5 @@
 """에이전트·서브에이전트 시스템 프롬프트와 description의 단일 출처 (CLAUDE.md "프롬프트 단일 출처").
-변경: 2026-12-19 CPA-110 사전 판정에서 메인 밖 intake에 주는 첫 메시지(PREGATE_INTAKE_TASK) 추가 / 이전: CPA-111 모델이 읽는 문장에서 이슈 번호 삭제 (변경 이력은 이 줄에만, AGENTS.md·SKILL.md에는 쓰지 않음)
+변경: 2026-12-19 CPA-115 writer·jd-analyst가 이번 이벤트와 관계없는 파일을 읽으려 할 때 돌려주는 문장(SCOPE_REFUSED) 추가 / 이전: CPA-110 사전 판정에서 메인 밖 intake에 주는 첫 메시지(PREGATE_INTAKE_TASK) 추가 (변경 이력은 이 줄에만, AGENTS.md·SKILL.md에는 쓰지 않음)
 
 코드 파일에는 프롬프트 문자열을 직접 쓰지 않고 여기 상수를 참조한다.
 스킬 본문(workspace/skills/*/SKILL.md)과 구조화 출력 Field(description=...)는 예외.
@@ -287,3 +287,6 @@ MAIN_TOOL_HIDDEN = ("{name}은(는) 메인에서 쓰지 않는 도구입니다. 
 # 서브에이전트에서 숨긴 파일 도구를 모델이 그래도 불렀을 때 돌려주는 문장 (CPA-93, agent.subagents). {name}
 SUBAGENT_TOOL_HIDDEN = ("{name}은(는) 이 서브에이전트에서 쓰지 않는 도구입니다. 지금 가진 도구만 쓰세요"
                         "(파일은 경로를 알면 read_file, 폴더 안 이름은 ls). 그 도구로 할 수 없는 일이면 결과에 그렇게 적으세요.")
+# writer·jd-analyst가 이번 이벤트의 회사 밖 파일(다른 회사 폴더, 다른 이벤트 원문·초안, 로그)을 읽으려 할 때 (CPA-115). {path}
+SCOPE_REFUSED = ("{path}은(는) 이번 이벤트와 관계없는 파일이라 읽을 수 없습니다. 이번 이벤트의 회사 폴더, /my/, /calendar/, "
+                 "/skills/, 이번 이벤트의 원문과 초안만 읽으세요. 다른 회사의 전형 정보는 쓰지 않습니다.")

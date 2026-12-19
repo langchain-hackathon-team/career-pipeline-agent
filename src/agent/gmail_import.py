@@ -23,7 +23,6 @@ from __future__ import annotations
 import argparse
 import base64
 import html
-import json
 import os
 import re
 from dataclasses import dataclass
@@ -133,10 +132,9 @@ def to_event(msg: dict, workspace: Path) -> tuple[InboxEvent, str]:
 
 
 def _seen(workspace: Path) -> set[str]:
-    p = workspace / "logs" / "seen.jsonl"
-    if not p.is_file():
-        return set()
-    return {json.loads(line).get("hash") for line in p.read_text(encoding="utf-8").splitlines() if line.strip()}
+    from rules.workspace import read_jsonl
+
+    return {r.get("hash") for r in read_jsonl("logs/seen.jsonl", workspace)}
 
 
 def import_label(client: GmailClient, label: str, *, workspace: Path, max_results: int = DEFAULT_MAX) -> list[Imported]:

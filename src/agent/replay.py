@@ -19,13 +19,15 @@
 - 재시도 정책 (CPA-58): 일시 오류(429·5xx·연결)는 모델 SDK 가 그 자리에서 재시도한다(max_retries 기본 2).
   그래도 실패하면 위처럼 다음날 다시 본다. 다시 해도 안 되는 모델 오류(HTTP 413)는 재검토하지 않고
   needs_human=true 로 남긴다. 이것과 재검토 상한을 다 쓴 DEFER 는 needs_attention() 이 "확인 필요"로 알린다.
+- 승인 대기 정합성 (CPA-115): 재개 중 실패하면 이번 실행이 만든 승인 대기를 버리고 DEFER 로 남긴다. 승인한 행동이
+  이미 실행됐으면 다시 판단하지 않고 needs_human(같은 행동 두 번 실행 방지). 강제 종료로 남은 어긋남은
+  replay_inbox 시작 때 reconcile() 이 같은 규칙으로 정리한다. 화면은 승인 대기 카드를 남겨 사람이 다시 시도한다.
 
 판단·검증은 하지 않는다(gatekeeper·executor 몫). 재생은 세션을 부르고 파일을 정리할 뿐이다.
 """
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import shutil
 import uuid
@@ -169,12 +171,9 @@ def archive_event(event_id: str, *, workspace: Path, decision: dict | None, fact
             dest = dest.with_name(f"{dest.stem}-{event_id}.md")
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(text, encoding="utf-8")
-    seen = ws / "logs" / "seen.jsonl"
-    seen.parent.mkdir(parents=True, exist_ok=True)
-    with seen.open("a", encoding="utf-8") as f:
-        f.write(json.dumps({"hash": h, "event": rel, "moved_to": dest.relative_to(ws).as_posix(),
-                            "decision": (decision or {}).get("decision"), "ts": datetime.now().isoformat(timespec="seconds")},
-                           ensure_ascii=False) + "\n")
+    session.append_jsonl(ws / "logs" / "seen.jsonl", {
+        "hash": h, "event": rel, "moved_to": dest.relative_to(ws).as_posix(),
+        "decision": (decision or {}).get("decision"), "ts": datetime.now().isoformat(timespec="seconds")})
     src.unlink()
     return dest.relative_to(ws).as_posix()
 
@@ -207,6 +206,7 @@ def prune(ws: Path, checkpointer: Any) -> None:
 def _run(event_id: str, today: date | str, ws: Path, decide: Decider, agent_factory: session.AgentFactory,
          checkpointer: Any, facts_reader: Any = None) -> dict:
     kw = {"workspace": ws, "agent_factory": agent_factory, "checkpointer": checkpointer}
+    was_waiting = session.pending_path(ws, event_id).exists()   # a wait this run did not create is not ours to drop
     try:
         res = session.start_event(event_id, today=today, facts_reader=facts_reader, **kw)
         for _ in range(MAX_ROUNDS):
@@ -216,8 +216,9 @@ def _run(event_id: str, today: date | str, ws: Path, decide: Decider, agent_fact
         else:
             raise RuntimeError(f"승인 대기가 {MAX_ROUNDS}번 넘게 반복됨")
     except Exception as e:  # noqa: BLE001 — 한 이벤트의 실패가 배치 전체를 멈추지 않게
-        return _fallback_defer(event_id, today, ws, f"처리 중 오류({type(e).__name__}): {e}"[:300],
-                               needs_human=_permanent(e))
+        why = f"처리 중 오류({type(e).__name__}): {e}"[:300]
+        executed = [] if was_waiting else _drop_failed_wait(event_id, ws)
+        return _fallback_defer(event_id, today, ws, why, needs_human=_permanent(e), executed=executed)
     decision = res.get("decision") or {}
     if res.get("by") == "gate":   # 사전 판정: 메인 에이전트를 부르지 않았다
         facts = res.get("facts")
@@ -279,11 +280,24 @@ def _done(row: dict, status: str = "done", **extra) -> dict:
             "archived": None, **extra}
 
 
+def _drop_failed_wait(event_id: str, ws: Path) -> list[str]:
+    """이번 실행이 만든 승인 대기가 오류로 남았으면 버린다(CPA-117). 남겨 두면 다시 처리되지도 '확인 필요'에 뜨지도 않는다.
+    이미 실행된 외부 행동 이름을 돌려준다. 있으면 다시 판단하지 않는다(초안이 바뀌어 같은 행동을 두 번 실행할 수 있음)."""
+    if not session.pending_path(ws, event_id).exists():
+        return []
+    return session.drop_pending(ws, event_id)
+
+
 def _fallback_defer(event_id: str, today: date | str, ws: Path, why: str, res: dict | None = None,
-                    needs_human: bool = False) -> dict:
+                    needs_human: bool = False, executed: list[str] | None = None) -> dict:
     """실패한 이벤트는 inbox 에 두고 다음날 다시 본다 (DEFER, INSUFFICIENT_EVIDENCE, by=gate).
-    needs_human 이면(다시 해도 안 되는 오류) 재검토 날짜 없이 "확인 필요"로 남긴다 (CPA-58)."""
-    body = ({"reason": "다시 해도 안 되는 오류라 확인이 필요해요", "revisit_at": None, "needs_human": True}
+    needs_human 이면(다시 해도 안 되는 오류) 재검토 날짜 없이 "확인 필요"로 남긴다 (CPA-58).
+    executed 가 있으면(승인한 행동은 실행됐는데 그 뒤에 실패) 다시 판단하지 않고 "확인 필요"로 남긴다 (CPA-117)."""
+    if executed:
+        why = f"{why} / 이미 실행한 행동: {', '.join(executed)}"[:400]
+    body = ({"reason": "승인한 행동은 실행했지만 마무리하지 못해 확인이 필요해요", "revisit_at": None, "needs_human": True}
+            if executed else
+            {"reason": "다시 해도 안 되는 오류라 확인이 필요해요", "revisit_at": None, "needs_human": True}
             if needs_human else
             {"reason": "처리하지 못해 내일 다시 볼게요", "revisit_at": (_date(today) + timedelta(days=1)).isoformat()})
     row = _gate_row(event_id, {"_ws": str(ws), "decision": "DEFER", "rule": "INSUFFICIENT_EVIDENCE",
@@ -321,10 +335,48 @@ def inbox_report(results: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def reconcile(workspace: Path, today: date | str, checkpointer: Any = None) -> list[dict]:
+    """replay 시작 때 승인 대기·체크포인트·판단 로그가 어긋난 이벤트를 바로잡는다 (CPA-117).
+    프로세스가 강제 종료돼 _run 의 예외 경로가 돌지 못한 경우를 맡는다. 화면은 부르지 않는다(카드가 남아 다시 시도할 수 있음).
+
+    1. 승인 대기인데 체크포인트에 멈춘 지점(interrupt)이 없다 → 재개할 수 없으니 버리고 DEFER.
+       영속 checkpointer(SQLite)일 때만 본다. 메모리 checkpointer는 재시작하면 비어 있어 진짜 대기를 지우게 된다.
+    2. 승인 대기가 있는데 그 뒤에 같은 이벤트의 실패 DEFER(by=gate)가 남았다(이전 코드가 남긴 상태) → 버린다.
+    어느 경우든 이미 실행된 행동이 있으면 "확인 필요"(needs_human)로 남긴다. 외부 행동은 실행하지 않는다.
+    """
+    from langgraph.checkpoint.sqlite import SqliteSaver
+
+    ws = Path(workspace)
+    cp = checkpointer if checkpointer is not None else session.sqlite_checkpointer(ws)
+    out = []
+    with session._LOCK:
+        rows = _decision_rows(ws)
+        for pend in session.list_pending(ws):
+            eid, tid = pend["event_id"], pend.get("thread_id")
+            since = datetime.fromtimestamp(session.pending_path(ws, eid).stat().st_mtime).isoformat(timespec="seconds")
+            failed = any(r.get("by") == "gate" and r.get("decision") == "DEFER" and str(r.get("ts", "")) >= since
+                         for r in rows.get(pend["event"], []))
+            lost = isinstance(cp, SqliteSaver) and not _has_interrupt(cp, tid)
+            if not (failed or lost):
+                continue
+            executed = session.drop_pending(ws, eid)
+            if failed and not executed:
+                continue   # the failure DEFER is already there; revisit_due picks it up
+            why = "재개할 승인 대기를 잃음(체크포인트에 멈춘 지점 없음)" if lost else "재개 중 오류 뒤 남은 승인 대기"
+            out.append(_fallback_defer(eid, today, ws, why, executed=executed))
+    prune(ws, cp)
+    return out
+
+
+def _has_interrupt(cp: Any, thread_id: str | None) -> bool:
+    tup = cp.get_tuple({"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}}) if thread_id else None
+    return bool(tup and any(w[1] == "__interrupt__" for w in (tup.pending_writes or [])))
+
+
 def replay_inbox(workspace: Path, today: date | str, *, decide: Decider = approve_all,
                  agent_factory: session.AgentFactory = session.default_agent_factory, checkpointer: Any = None) -> list[dict]:
-    """inbox 의 새 이벤트와 재검토할 DEFER 를 이름 순서로 처리한다."""
-    out = []
+    """inbox 의 새 이벤트와 재검토할 DEFER 를 이름 순서로 처리한다. 먼저 어긋난 승인 대기를 바로잡는다(reconcile)."""
+    out = reconcile(workspace, today, checkpointer)
     for eid in pending_events(workspace, today):
         try:
             out.append(handle_event(eid, today, workspace=workspace, decide=decide, agent_factory=agent_factory,
