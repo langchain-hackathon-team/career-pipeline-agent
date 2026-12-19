@@ -295,3 +295,60 @@ def test_calendar_on_without_google_libs_refuses_with_install_hint(ws, monkeypat
     _, res = executor.apply("e07", [req], [{"type": "approve"}], workspace=ws, today=TODAY)
     assert res[0]["status"] == "refused"
     assert calendar_sync.INSTALL_HINT in res[0]["detail"] and "CALENDAR_SYNC" in res[0]["detail"]
+
+
+# ---------- 발송 직전 대체 일시 재검증 (안내서 M4) ----------
+
+SLOTS = {"slots": [{"date": "2026-12-22", "start": "10:00", "end": "11:00"},
+                   {"date": "2026-12-23", "start": "14:00", "end": "15:00"}], "company": "core-works"}
+
+
+def _other_interview(day, start, end):
+    return _req("add_calendar_event", {"date": day, "kind": "interview", "company": "bada-soft",
+                                       "title": "바다소프트 면접", "start": start, "end": end})
+
+
+@pytest.fixture
+def slot_ws(ws):
+    """대체 일시 검증은 my/goal.md(쉬는 날)를 읽는다."""
+    import shutil
+    from pathlib import Path
+    (ws / "my").mkdir(exist_ok=True)
+    shutil.copy(Path(__file__).resolve().parents[1] / "workspace" / "my" / "goal.md", ws / "my" / "goal.md")
+    return ws
+
+
+def test_reply_with_free_slots_is_sent(slot_ws):
+    ws = slot_ws
+    snaps = executor.snapshot("e07", [REPLY], ws)
+    _, res = executor.apply("e07", [REPLY], [{"type": "approve"}], workspace=ws, snapshots=snaps, today=TODAY, slots=SLOTS)
+    assert res[0]["status"] == "executed" and len(_outbox(ws)) == 1
+
+
+def test_reply_is_refused_when_a_slot_became_busy(slot_ws):
+    ws = slot_ws
+    snaps = executor.snapshot("e07", [REPLY], ws)
+    # 승인을 기다리는 동안 다른 회사 면접이 12/22 10:30에 들어옴
+    executor.apply("e01", [_other_interview("2026-12-22", "10:30", "11:30")], [{"type": "approve"}], workspace=ws, today=TODAY)
+    hitl, res = executor.apply("e07", [REPLY], [{"type": "approve"}], workspace=ws, snapshots=snaps, today=TODAY, slots=SLOTS)
+    assert res[0]["status"] == "refused" and "2026-12-22 10:00~11:00" in res[0]["detail"]
+    assert hitl[0]["type"] == "reject"
+    assert not [r for r in _outbox(ws) if r["action"] == "send_reply"]
+
+
+def test_own_company_schedule_does_not_block_slots(slot_ws):
+    ws = slot_ws
+    snaps = executor.snapshot("e07", [REPLY], ws)
+    executor.apply("e07", [_interview("2026-12-22", "10:00", "11:00")], [{"type": "approve"}], workspace=ws, today=TODAY)
+    _, res = executor.apply("e07", [REPLY], [{"type": "approve"}], workspace=ws, snapshots=snaps, today=TODAY, slots=SLOTS)
+    assert res[0]["status"] == "executed"
+
+
+def test_edited_reply_is_not_rechecked_against_old_slots(slot_ws):
+    ws = slot_ws
+    (ws / "drafts" / "e07" / "reply2.md").write_text("직접 고친 회신", encoding="utf-8")
+    executor.apply("e01", [_other_interview("2026-12-22", "10:30", "11:30")], [{"type": "approve"}], workspace=ws, today=TODAY)
+    edit = {"type": "edit", "edited_action": {"name": "send_reply", "args": {"to": SENDER, "draft_path": "/drafts/e07/reply2.md"}}}
+    _, res = executor.apply("e07", [REPLY], [edit], workspace=ws, snapshots=executor.snapshot("e07", [REPLY], ws),
+                            today=TODAY, slots=SLOTS)
+    assert res[0]["status"] == "executed"

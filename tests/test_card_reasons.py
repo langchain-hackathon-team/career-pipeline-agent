@@ -47,3 +47,17 @@ def test_no_reports_or_probability_text():
     assert session.card_reasons(_state({**STRATEGY, "advice": "합격 가능성 80%"})) == []   # 확률 표현은 싣지 않음 (CPA-39)
     bad = {"messages": [ToolMessage(content="검사 완료", name="task", tool_call_id="x")]}
     assert session.card_reasons(bad) == []
+
+
+def test_card_slots_takes_writer_slots_and_intake_company():
+    from langchain_core.messages import ToolMessage
+    from agent.session import card_slots
+
+    msgs = [ToolMessage(content=json.dumps({"status": "OK", "company_slug": "core-works", "kind": "mail_schedule"}),
+                        name="task", tool_call_id="1"),
+            ToolMessage(content=json.dumps({"status": "OK", "draft_paths": ["/drafts/e13/reply.md"],
+                                            "slots": [{"date": "2026-12-22", "start": "10:00", "end": "11:00",
+                                                       "why": "빈 시간"}]}), name="task", tool_call_id="2")]
+    assert card_slots({"messages": msgs}) == {"slots": [{"date": "2026-12-22", "start": "10:00", "end": "11:00"}],
+                                              "company": "core-works"}
+    assert card_slots({"messages": msgs[:1]}) is None
