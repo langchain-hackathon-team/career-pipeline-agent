@@ -1,0 +1,23 @@
+name: test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  check-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      # API 키 없이(모델을 부르지 않는 테스트만) 설치·형식 검사·테스트가 통과하는지 확인한다
+      - name: 의존성 설치
+        run: pip install -c requirements.lock.txt -e ".[dev,app]"
+      - name: workspace 형식 검사
+        run: python -m wsformat.check
+      - name: 테스트
+        run: pytest -q
