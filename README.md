@@ -10,7 +10,7 @@
 
 ## 빠른 시작 (처음 보는 분)
 
-Python 3.11 이상, 저장소 루트에서 실행합니다. 1번은 API 키가 없어도 됩니다.
+Python 3.12 이상(권장 3.13), 저장소 루트에서 실행합니다. 1번은 API 키가 없어도 됩니다. 고정 버전(`requirements.lock.txt`)의 numpy 등이 3.12 이상만 지원해 3.11에서는 설치가 실패합니다.
 
 ```bash
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
@@ -61,7 +61,7 @@ career-pipeline-agent/
 
 ## 시작하기
 
-conda 환경 `job-agent`(Python 3.13)를 씁니다. 저장소 루트에서 실행합니다.
+위 "빠른 시작"(venv + pip)이 기본입니다. conda를 쓴다면 아래처럼 `job-agent`(Python 3.13) 환경을 만들어도 됩니다. 저장소 루트에서 실행합니다.
 
 ```bash
 conda env create -f environment.yml    # 처음 한 번
