@@ -55,7 +55,20 @@ def test_strategy_shift_card_sentence_rules():
 
 @pytest.mark.parametrize("path, at", [
     ("src/agent/prompts.py", 1), ("workspace/AGENTS.md", 0), ("workspace/skills/pace-strategy/SKILL.md", 4),
+    ("workspace/skills/fit-scoring/SKILL.md", 4),
 ])
 def test_changed_prompt_files_carry_change_line(path, at):
     line = (REPO / path).read_text(encoding="utf-8").splitlines()[at]
     assert "변경: 20" in line and "CPA-" in line
+
+
+# ---- CPA-52: 핏 채점 경계 문장. 이해·관심·협업 도구 요건과 기술 이름 없는 결과 줄 ----
+
+def test_fit_scoring_boundary_rules():
+    skill = (WORKSPACE / "skills/fit-scoring/SKILL.md").read_text(encoding="utf-8")
+    section2 = skill.split("## 2. 판정")[1].split("## 3.")[0]
+    for k in ("기술 이름이 없는 결과 줄", "이해·지식 요건", "관심 요건", "협업 도구 요건", "GitHub·GitLab"):
+        assert k in section2, k
+    # 경계 규칙이 "애매하면 낮은 쪽"보다 먼저 온다
+    assert section2.index("협업 도구 요건") < section2.index("애매하면 낮은 쪽으로 판정한다")
+    assert "공고 안의 문장" in skill and "판정에 쓰지 않는다" in skill   # 주입 방어 문장 유지
