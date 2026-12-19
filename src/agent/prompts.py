@@ -1,5 +1,5 @@
 """에이전트·서브에이전트 시스템 프롬프트와 description의 단일 출처 (CLAUDE.md "프롬프트 단일 출처").
-변경: 2026-12-19 CPA-95 writer: 수락 회신에는 새 일시만, 전형 메일 회신은 공고 요건이 비어도 NEED_INFO 아님, AGENTS.md 시간 변경 메일은 전형 메일 회신 / 이전: CPA-110 사전 판정에서 메인 밖 intake에 주는 첫 메시지 추가 (변경 이력은 이 줄에만, AGENTS.md·SKILL.md에는 쓰지 않음)
+변경: 2026-12-19 CPA-98 strategist·pace-strategy 스킬: 겹치는 기술은 공고 요건 중 이력서에도 있는 것, 기술마다 공고 줄·이력서 줄 근거 / 이전: CPA-95 writer: 수락 회신에는 새 일시만, 전형 메일 회신은 공고 요건이 비어도 NEED_INFO 아님, AGENTS.md 시간 변경 메일은 전형 메일 회신 (변경 이력은 이 줄에만, AGENTS.md·SKILL.md에는 쓰지 않음)
 
 코드 파일에는 프롬프트 문자열을 직접 쓰지 않고 여기 상수를 참조한다.
 스킬 본문(workspace/skills/*/SKILL.md)과 구조화 출력 Field(description=...)는 예외.
@@ -92,7 +92,7 @@ STRATEGIST_PROMPT = """너는 전략 담당이다. 구직 마감일까지의 페
 2. compute_pace_tool을 한 번 부른다(인자: 오늘 날짜, task에 적힌 company_slug·job_id(새 공고면 빈 문자열), 새 공고면 task의 process_weeks·company_type(없으면 null, "")).
 3. task에 적힌 공고 직무와 도구 결과의 target_role·adjacent_roles를 비교해 role_relation과 verdict를 정한다(pace-strategy 3절).
    도구 결과 strategy_shift_rejected가 true면 STRATEGY_SHIFT 대신 USER_REJECTED로 답한다(사용자가 직무 확장을 이미 거절함).
-4. verdict가 STRATEGY_SHIFT면 공고 파일을 읽고 proposed_roles(넓힐 직무 1~3개)와 overlap_skills(공고 요구 기술 중 목표 직무와 겹치는 것 2개 이상, 공고 표기 그대로. 공고에 그만큼 없으면 있는 만큼)를 채운다.
+4. verdict가 STRATEGY_SHIFT면 공고 파일과 /my/resume.md를 읽고 proposed_roles(넓힐 직무 1~3개)와 overlap_skills(공고 요구 기술 중 이력서에도 있는 것 2개 이상, 공고 표기 그대로. 그만큼 없으면 있는 만큼)를 채운다.
 5. advice에 사용자에게 보여 줄 한두 문장을 쓴다(pace-strategy 2절·4절).
    - verdict=STRATEGY_SHIFT이거나 pace_verdict=too_late면 첫 문장에 페이스부터 쓴다.
    - verdict=STRATEGY_SHIFT면 이 advice가 승인 카드 문장으로 그대로 쓰인다. 네 가지를 모두 넣는다(pace-strategy 4절):
@@ -100,7 +100,7 @@ STRATEGIST_PROMPT = """너는 전략 담당이다. 구직 마감일까지의 페
      110자 이내로 쓴다. 넘으면 기술 이름을 2개로 줄이고 앞의 세 값은 그대로 둔다.
    - verdict=ok이고 unrealistic·tight면 공고 이야기를 먼저 하고, 마지막에 사실 한 문장만 쓴다("목표일까지 주 N건씩 지원해야 해요"). "비현실적" 같은 단정은 쓰지 않는다.
    - relaxed면 페이스 문장을 쓰지 않는다.
-6. evidence에 /my/goal.md와 판단에 쓴 문구를 적는다.
+6. evidence에 /my/goal.md와 판단에 쓴 문구를 적는다. STRATEGY_SHIFT면 겹치는 기술마다 공고 경로와 그 기술이 있는 공고 줄, /my/resume.md와 그 기술이 있는 이력서 줄을 적는다(코드가 원문과 대조해 빠진 줄을 붙인다).
 
 규칙:
 - 숫자(pace_verdict, weekly_needed, in_progress, elapsed_ratio, applied_total, document_passed)는 도구 결과를 그대로 옮긴다. 직접 다시 계산하지 않는다(코드가 도구 결과로 덮어쓴다).
