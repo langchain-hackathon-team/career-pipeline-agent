@@ -17,7 +17,8 @@ from datetime import date
 from pathlib import Path
 
 from common.frontmatter import dump_frontmatter
-from rules.checks import find_company
+from rules.checks import find_company, read_event
+from rules.workspace import body_hash
 from wsformat.load import read_frontmatter
 from wsformat.schema import Application, Company, InboxEvent, Job
 
@@ -126,3 +127,21 @@ def update_application(event_id: str, facts: dict, decision: dict | None, today:
     text = body.strip("\n") + "\n" + row + "\n"
     path.write_text(dump_frontmatter(app.model_dump(mode="json")) + "\n\n" + text, encoding="utf-8")
     return path
+
+
+def after_decision(event_id: str, facts: dict, decision: dict | None, today: date, *, workspace: Path) -> list[Path]:
+    """화면(실제 모드)이 판단을 끝낸 뒤, 재생(replay._run·archive_event)과 같은 기록을 남긴다 (안내서 H1).
+    진행 중 지원의 단계·결과 갱신(update_application), ACT 새 공고 등록(register_job). 바꾼 파일 목록을 돌려준다.
+    inbox 파일은 옮기지 않는다(화면이 inbox 에서 제목을 읽음). 같은 원문 재판단은 사전 차단으로 끝나 다시 불리지 않는다."""
+    out = []
+    updated = update_application(event_id, facts, decision, today, workspace=workspace)
+    if updated:
+        out.append(updated)
+    if (decision or {}).get("decision") == "ACT":
+        rel = f"inbox/{event_id}.md"
+        if (workspace / rel).is_file():
+            ev, body, _ = read_event(rel, workspace)
+            job = register_job(event_id, ev, body, body_hash(body), facts, workspace=workspace)
+            if job:
+                out.append(job)
+    return out

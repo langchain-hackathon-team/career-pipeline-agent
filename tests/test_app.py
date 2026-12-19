@@ -473,3 +473,24 @@ def test_local_pending_keeps_why(local):
     """승인 대기 파일(logs/pending)에 why 가 저장되고 화면이 그대로 읽는다. 보고서가 없는 가짜 에이전트면 빈 목록."""
     assert local.arrive("demo-e07")["status"] == "waiting_approval"
     assert local.pending()[0]["why"] == []
+
+
+def test_local_backend_updates_application_like_replay(local, monkeypatch):
+    """화면(실제 모드)도 판단이 끝나면 재생처럼 지원 단계를 갱신한다 (안내서 H1). 승인 대기 중에는 하지 않는다."""
+    import agent.replay as R
+    from wsformat.load import read_frontmatter
+
+    facts = {"status": "OK", "kind": "mail_schedule", "company_slug": "core-works", "job_id": "server",
+             "dates": [{"date": "2026-12-18", "time": "14:00", "meaning": "1차 기술면접", "excerpt": "12월 18일"}],
+             "summary": "서류 합격, 1차 면접 12/18"}
+
+    class T:
+        pass
+    trace = T()
+    trace.facts = facts
+    monkeypatch.setattr(R, "record_trace", lambda *a, **k: trace)
+    app = local.ws / "companies" / "core-works" / "applications" / "server.md"
+    assert local.arrive("demo-e07")["status"] == "waiting_approval"
+    assert read_frontmatter(app)[0]["stage"] == "document"   # 승인 대기 중에는 그대로
+    local.resume("demo-e07", {0: {"type": "approve"}})
+    assert read_frontmatter(app)[0]["stage"] == "interview1"
