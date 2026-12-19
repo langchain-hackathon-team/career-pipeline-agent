@@ -182,7 +182,8 @@ def archive_event(event_id: str, *, workspace: Path, decision: dict | None, fact
 # ---------- 이벤트 하나 ----------
 
 def handle_event(event_id: str, today: date | str, *, workspace: Path, decide: Decider = approve_all,
-                 agent_factory: session.AgentFactory = session.default_agent_factory, checkpointer: Any = None) -> dict:
+                 agent_factory: session.AgentFactory = session.default_agent_factory, checkpointer: Any = None,
+                 facts_reader: Any = None) -> dict:
     """이벤트 하나를 끝까지 처리한다: 실행 → (승인 대기면 decide → 재개)* → 정리.
 
     돌려주는 값: session 결과(status=done, decision, history) + archived(옮긴 경로, DEFER 면 None).
@@ -190,7 +191,7 @@ def handle_event(event_id: str, today: date | str, *, workspace: Path, decide: D
     """
     ws = Path(workspace)
     try:
-        return _run(event_id, today, ws, decide, agent_factory, checkpointer)
+        return _run(event_id, today, ws, decide, agent_factory, checkpointer, facts_reader)
     finally:
         prune(ws, checkpointer)
 
@@ -204,10 +205,10 @@ def prune(ws: Path, checkpointer: Any) -> None:
 
 
 def _run(event_id: str, today: date | str, ws: Path, decide: Decider, agent_factory: session.AgentFactory,
-         checkpointer: Any) -> dict:
+         checkpointer: Any, facts_reader: Any = None) -> dict:
     kw = {"workspace": ws, "agent_factory": agent_factory, "checkpointer": checkpointer}
     try:
-        res = session.start_event(event_id, today=today, **kw)
+        res = session.start_event(event_id, today=today, facts_reader=facts_reader, **kw)
         for _ in range(MAX_ROUNDS):
             if res["status"] != "waiting_approval":
                 break
@@ -218,9 +219,16 @@ def _run(event_id: str, today: date | str, ws: Path, decide: Decider, agent_fact
         return _fallback_defer(event_id, today, ws, f"처리 중 오류({type(e).__name__}): {e}"[:300],
                                needs_human=_permanent(e))
     decision = res.get("decision") or {}
-    if res.get("by") == "gate":   # 사전 차단: 에이전트를 부르지 않아 실행 기록이 없다
-        res.update(usage=None, updated=None, archived=archive_event(
-            event_id, workspace=ws, decision=decision, processed=decision.get("rule") == "DUPLICATE"))
+    if res.get("by") == "gate":   # 사전 판정: 메인 에이전트를 부르지 않았다
+        facts = res.get("facts")
+        if facts:   # 2단계(CPA-110): intake 1회 기록과 지원 상태 갱신은 에이전트 경로와 같게
+            write_trace(gate_trace(event_id, facts, decision), ws)
+        updated = (records.update_application(event_id, facts, decision, _date(today), workspace=ws)
+                   if facts else None)
+        res.update(usage=None, updated=updated.relative_to(ws).as_posix() if updated else None,
+                   archived=None if decision.get("decision") == "DEFER" else archive_event(
+                       event_id, workspace=ws, decision=decision, facts=facts,
+                       processed=decision.get("rule") == "DUPLICATE"))
         return res
     if not decision.get("decision"):
         return _fallback_defer(event_id, today, ws, "에이전트가 판단(Decision)을 내지 않았습니다", res)
@@ -236,6 +244,19 @@ def _run(event_id: str, today: date | str, ws: Path, decide: Decider, agent_fact
     res["archived"] = (None if decision.get("decision") == "DEFER"
                        else archive_event(event_id, workspace=ws, decision=decision, facts=facts))
     return res
+
+
+def gate_trace(event_id: str, facts: dict, decision: dict) -> RunTrace:
+    """사전 판정으로 끝난 이벤트의 실행 기록: intake 1회와 규칙 결과만 있다 (CPA-110)."""
+    from .build import MEMORY
+    from .trace import HarnessUsage, SubagentCall
+
+    return RunTrace(event_id=event_id, memory=list(MEMORY), plans=[], files_read=[], browsed=[], skills=[], drafts=[],
+                    subagents=[SubagentCall(name="intake", task="사전 판정: 이벤트 사실 정리 (메인 밖, CPA-110)",
+                                            status=facts.get("status"))],
+                    approvals=[], decision=decision, facts=facts,
+                    usage=HarnessUsage(planning_updates=0, files_read=0, browse_calls=0, skills_loaded=0,
+                                       drafts_written=0, subagent_calls=1, approval_requests=0))
 
 
 def _date(today: date | str) -> date:
