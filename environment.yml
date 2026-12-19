@@ -9,4 +9,4 @@ dependencies:
   - pip:
       # requirements.lock.txt의 버전으로 고정해서 프로젝트를 편집 가능 모드로 설치
       - -c requirements.lock.txt
-      - -e .[dev,app]
+      - -e .[dev,app,eval,calendar]   # 평가(ragas·openai)와 구글 캘린더·Gmail 연동까지
