@@ -591,3 +591,30 @@ def test_grader_s5_time_change_cards(tmp_path):
     assert code_checks._prep_plan(row, out / "steps" / "5-5", "evernode") == (2, "일정 2건 모두 유효")
     day = sorted((i["kind"], i["start"], i["end"]) for i in _items(ws) if i["date"] == "2026-12-17")
     assert day == [("interview", "11:00", "12:00"), ("prep", "08:00", "11:00")]
+
+
+# ---------- CPA-95: 시간 변경 메일 회신이 원문의 기존 시각을 인용해도 NEED_INFO가 아니다 ----------
+
+def _reply_s5(content):
+    return call("write_file", {"file_path": "/drafts/s5-5/reply.md", "content": content}, "w1")
+
+
+def test_reply_may_quote_times_written_in_the_mail(s5):
+    # 원문: "기존 15:00~16:00 → 변경 11:00~12:00". 기존 시각 인용은 지어낸 시각이 아니다
+    reply = _reply_s5("안녕하세요. 15:00~16:00에서 11:00~12:00로 변경된 12월 17일 면접에 참석하겠습니다.\n")
+    out = _writer(s5, CHECK_S5, reply, call("DraftReport", _mail_draft(), "w2"), eid="s5-5")
+    assert out.status == "OK", out.reason
+
+
+def test_reply_with_time_not_in_mail_still_needs_info(s5):
+    # 원문에도 새 일정에도 없는 시각(14:00)은 지금처럼 막는다
+    reply = _reply_s5("안녕하세요. 12월 17일 14:00 면접에 참석하겠습니다.\n")
+    out = _writer(s5, CHECK_S5, reply, call("DraftReport", _mail_draft(), "w2"), eid="s5-5")
+    assert out.status == "NEED_INFO" and "14:00" in out.reason
+
+
+def test_reply_with_prep_block_time_still_needs_info(s5):
+    # 준비 블록 시각(10:00~13:00)은 원문 메일에 없으므로 회신에 쓰면 막는다
+    reply = _reply_s5("안녕하세요. 11:00 면접에 참석하겠습니다. 10:00~13:00 준비는 옮기겠습니다.\n")
+    out = _writer(s5, CHECK_S5, reply, call("DraftReport", _mail_draft(), "w2"), eid="s5-5")
+    assert out.status == "NEED_INFO" and "10:00" in out.reason
