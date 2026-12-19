@@ -153,6 +153,20 @@ def times_24h(text: str) -> set[str]:
 _WEEKDAY_KO = "월화수목금토일"
 
 
+def _event_times(draft_paths: list[str], workspace=None) -> set[str]:
+    """초안 경로(/drafts/<event-id>/...)의 원문 이벤트 inbox/<event-id>.md 본문에 적힌 시각(24시간). 못 읽으면 빈 집합 (CPA-95)."""
+    for p in draft_paths:
+        m = _DRAFT_EVENT.match(p)
+        if not m:
+            continue
+        try:
+            _, body, _ = checks.read_event(f"inbox/{m.group(1)}.md", workspace)
+        except (ValueError, FileNotFoundError, OSError, TypeError, KeyError):
+            return set()
+        return times_24h(body)
+    return set()
+
+
 def _last_schedule(state):
     """writer가 마지막으로 부른 check_schedule의 계산 결과(ScheduleResult)."""
     from langchain_core.messages import ToolMessage
@@ -213,7 +227,8 @@ class ScheduleGuard(AgentMiddleware):
 
     - check_schedule이 충돌을 알렸는데 대체 일시가 없으면 NEED_INFO
     - 대체 일시가 검증(rules.schedule.validate_slots)에 실패하면 도구가 준 후보에서 코드가 다시 고른다
-    - 초안의 {{SLOTS}} 자리에 대체 일시 목록을 코드가 채운다. 본문의 다른 시각 표기는 허용하지 않는다
+    - 초안의 {{SLOTS}} 자리에 대체 일시 목록을 코드가 채운다. 본문의 다른 시각 표기는 허용하지 않는다.
+      다만 원문 메일에 적힌 시각(예: 시간 변경 메일의 "기존 15:00")은 지어낸 시각이 아니므로 허용한다 (CPA-95)
     - 초안·slots에 다른 회사 이름·slug가 있으면 NEED_INFO
     """
 
@@ -267,6 +282,7 @@ class ScheduleGuard(AgentMiddleware):
 
         allowed = {result.proposed.start, result.proposed.end}
         allowed |= {t for s in slots for t in (s.start, s.end)}
+        allowed |= _event_times(report.draft_paths, self.workspace)   # CPA-95: 원문 메일에 있던 시각 인용은 허용
         others = _other_company_names(result.exclude_company, self.workspace)
         for f in files:
             text = f.read_text(encoding="utf-8")
