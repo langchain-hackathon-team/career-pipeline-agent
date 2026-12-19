@@ -24,6 +24,7 @@ pytest                                                 # 모델을 부르지 않
    `python -m agent.scenarios --env .env` (시나리오 14개, 10~15분, API 비용 발생). 결과는 `runs/<시각>/summary.md`에 정답과 나란히 표로 남습니다.
 3. **예제 inbox 재생:** `workspace/inbox/`는 처음에 비어 있으니, 시나리오의 메일을 하나 넣고 재생합니다(키 필요).
    `cp tests/scenarios/E07/inbox/*.md workspace/inbox/ && python -m agent.replay --workspace workspace --today 2026-12-14`
+   Windows(명령 프롬프트): `copy tests\scenarios\E07\inbox\*.md workspace\inbox\` 후 같은 재생 명령. 처음 상태로 되돌리기도 아래 `git` 명령 그대로 됩니다.
    승인 요청은 모두 승인한 것으로 처리하고(거절은 `--reject "이유"`), 회신·지원은 `workspace/outbox/`에 기록만 하는 모의 실행입니다. 재생은 `workspace/`의 파일을 옮기므로, 처음 상태로 되돌리려면 `git restore workspace && git clean -fdx workspace`.
 
 구글 캘린더·Gmail 연동은 선택이며 기본은 꺼져 있습니다(아래 각 절). LangSmith 추적은 기본으로 꺼져 있고, `.env`에 `LANGSMITH_API_KEY`를 넣고 `LANGSMITH_TRACING=true`로 바꾸면 켜집니다.
