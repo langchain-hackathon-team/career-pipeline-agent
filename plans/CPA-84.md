@@ -60,11 +60,11 @@ B. A와 같은 효과에 중복과 버그를 함께 없애고, 2단계가 붙을
 리뷰: -
 
 ## Decision
-B, 2026-12-19, Addie Lee. 2단계(intake 1회 → gate → 막히면 코드가 Decision)는 메인 에이전트 명세(AGENTS.md 1–2단계)를 바꾸므로 별도 이슈로 임도유 님 담당.
+B, 2026-12-19, Addie Lee. 2단계(intake 1회 → gate → 막히면 코드가 Decision)는 메인 에이전트 명세(AGENTS.md 1–2단계)를 바꾸므로 별도 이슈 CPA-110(임도유 님 담당).
 
 ## Result
 - 가짜 모델로 e2e S4·S5 재생(`tests/test_evals.py`의 IDEAL): 4-2·5-1이 `by: gate` SILENT CLOSED로 끝남(에이전트 호출 0). 2차 실측 기준으로 두 건 합계 LLM 23회·283,081 토큰·45.8초 → 0. 나머지 단계 판정은 같음.
 - E01–E14: 시나리오마다 inbox 이벤트에 `check_duplicate`를 돌려 확인. 막히는 것은 E05(DUPLICATE)뿐이라 판정 변화 없음. 실모델 회귀는 프롬프트를 바꾸지 않아 돌리지 않음.
 - `pytest` 607 passed (작업 트리에 남은 `workspace/inbox/demo-e07.md` 없이 깨끗한 worktree에서).
 - 함께 바뀐 것: `replay._duplicate` 삭제(evidence가 한 글자씩 기록되던 버그 제거), eval S4-2·S4-5 채점이 `by: gate`도 규칙 코드 검사로 인정(S5-3과 같은 방식), eval 테스트 2개의 실패 주입 단계를 4-2 → 4-1로.
-- 남은 것(2단계, 별도 이슈): intake 결과가 있어야 하는 COOLDOWN·TIMELINE·CAPACITY·거절 기록(1-1·1-2·2-1·4-1·4-3·5-3).
+- 남은 것(2단계, CPA-110): intake 결과가 있어야 하는 COOLDOWN·TIMELINE·CAPACITY·거절 기록(1-1·1-2·2-1·4-1·4-3·5-3).
