@@ -74,3 +74,15 @@ def test_cpa95_mail_reply_instructions():
     assert "시간이 바뀐 메일의 초안 종류는 전형 메일 회신" in agents_md
     assert "새 일시만 쓴다" in prompts.WRITER_PROMPT
     assert "공고 요건이 비어 있어도 NEED_INFO를 내지 않는다" in prompts.WRITER_PROMPT
+
+
+# ---- CPA-52: 핏 채점 경계 문장. 이해·관심·협업 도구 요건과 기술 이름 없는 결과 줄 ----
+
+def test_fit_scoring_boundary_rules():
+    skill = (WORKSPACE / "skills/fit-scoring/SKILL.md").read_text(encoding="utf-8")
+    section2 = skill.split("## 2. 판정")[1].split("## 3.")[0]
+    for k in ("기술 이름이 없는 결과 줄", "이해·지식 요건", "관심 요건", "협업 도구 요건", "GitHub·GitLab"):
+        assert k in section2, k
+    # 경계 규칙이 "애매하면 낮은 쪽"보다 먼저 온다
+    assert section2.index("협업 도구 요건") < section2.index("애매하면 낮은 쪽으로 판정한다")
+    assert "공고 안의 문장" in skill and "판정에 쓰지 않는다" in skill   # 주입 방어 문장 유지

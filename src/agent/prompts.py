@@ -1,5 +1,5 @@
 """에이전트·서브에이전트 시스템 프롬프트와 description의 단일 출처 (CLAUDE.md "프롬프트 단일 출처").
-변경: 2026-12-19 CPA-98 strategist·pace-strategy 스킬: 겹치는 기술은 공고 요건 중 이력서에도 있는 것, 기술마다 공고 줄·이력서 줄 근거 / 이전: CPA-95 writer: 수락 회신에는 새 일시만, 전형 메일 회신은 공고 요건이 비어도 NEED_INFO 아님, AGENTS.md 시간 변경 메일은 전형 메일 회신 (변경 이력은 이 줄에만, AGENTS.md·SKILL.md에는 쓰지 않음)
+변경: 2026-12-19 CPA-52 fit-scoring 스킬에 기술 이름 없는 결과 줄·이해·관심·협업 도구 요건의 판정 경계와 예시 2행 추가 / 이전: CPA-98 strategist·pace-strategy 스킬: 겹치는 기술은 공고 요건 중 이력서에도 있는 것, 기술마다 공고 줄·이력서 줄 근거 (변경 이력은 이 줄에만, AGENTS.md·SKILL.md에는 쓰지 않음)
 
 코드 파일에는 프롬프트 문자열을 직접 쓰지 않고 여기 상수를 참조한다.
 스킬 본문(workspace/skills/*/SKILL.md)과 구조화 출력 Field(description=...)는 예외.
