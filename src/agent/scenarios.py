@@ -84,6 +84,8 @@ def run_one(scenario_dir: Path, out: Path, **kw: Any) -> dict:
     row["match"] = {"decision": e["decision"] == a["decision"], "rule": e["rule"] == a["rule"],
                     "requests": sorted(e["requests"]) == sorted(a["requests"]),
                     "executed": sorted(e["executed"]) == sorted(a["executed"])}
+    if error:   # 오류 난 이벤트는 재생이 DEFER·INSUFFICIENT_EVIDENCE로 남겨(CPA-72) 정답이 DEFER면 맞은 것처럼 보인다 → 모두 틀림 (CPA-104)
+        row["match"] = {k: False for k in row["match"]}
     (out / "result.json").write_text(json.dumps(row, ensure_ascii=False, indent=1), encoding="utf-8")
     return row
 
@@ -110,6 +112,9 @@ def summary(rows: list[dict]) -> str:
     n = len(rows)
     lines.append("")
     lines.append("맞음: " + ", ".join(f"{k} {sum(r['match'][k] for r in rows)}/{n}" for k in ("decision", "rule", "requests", "executed")))
+    errors = [r["scenario"] for r in rows if r["error"]]
+    if errors:   # 오류 시나리오는 위에서 모두 틀림으로 셌다 (CPA-104)
+        lines.append(f"오류 {len(errors)}건 (모두 틀림으로 셈): {', '.join(errors)}")
     return "\n".join(lines) + "\n"
 
 

@@ -173,6 +173,30 @@ def test_scenario_runner_on_a_small_scenario(tmp_path):
     assert (REPO_WS / "inbox" / "e99.md").exists() is False      # 저장소 workspace 는 건드리지 않음
 
 
+def test_scenario_with_error_is_never_counted_as_correct(tmp_path):
+    """CPA-104: 모델 오류는 재생이 DEFER·INSUFFICIENT_EVIDENCE로 남긴다. 정답이 DEFER여도 맞음으로 세지 않는다."""
+    from agent import scenarios
+
+    d = tmp_path / "scenarios" / "E98"
+    (d / "inbox").mkdir(parents=True)
+    (d / "inbox" / "e98.md").write_text(
+        "---\nkind: mail\nreceived: '2026-12-14'\ncompany: 코어웍스\nsender: recruit@core-works.example\n"
+        "subject: 일정 추후 안내\n---\n일정은 추후 안내드리겠습니다.\n", encoding="utf-8")
+    (d / "expected.json").write_text(json.dumps({
+        "scenario": "E98", "today": "2026-12-14", "event": "inbox/e98.md",
+        "decision": "DEFER", "rule": "INSUFFICIENT_EVIDENCE"}), encoding="utf-8")
+
+    def broken_factory(workspace, checkpointer):
+        raise RuntimeError("API usage limit")
+
+    row = scenarios.run_one(d, tmp_path / "out", agent_factory=broken_factory, checkpointer=InMemorySaver())
+    assert row["error"] and "API usage limit" in row["error"]
+    assert row["actual"]["decision"] == "DEFER" and row["actual"]["rule"] == "INSUFFICIENT_EVIDENCE"   # 기록은 DEFER로 남지만
+    assert row["match"] == {"decision": False, "rule": False, "requests": False, "executed": False}     # 채점은 모두 틀림
+    text = scenarios.summary([row])
+    assert "decision 0/1" in text and "오류 1건 (모두 틀림으로 셈): E98" in text
+
+
 # ---------- CPA-72 점검 후속 ----------
 
 def _boom_factory(workspace, checkpointer):
