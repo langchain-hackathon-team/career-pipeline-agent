@@ -281,20 +281,36 @@ def _step(workspace: Path, agent, cfg: dict, pend: dict, state: dict) -> dict:
 
 
 def start_event(event_id: str, *, workspace: Path, agent_factory: AgentFactory = default_agent_factory,
-                checkpointer: Any = None, today: date | str | None = None) -> dict:
+                checkpointer: Any = None, today: date | str | None = None, facts_reader: Any = None) -> dict:
     """inbox/<event-id>.md 를 에이전트에 넣는다. 승인할 행동이 나오면 멈추고 status=waiting_approval.
 
     today: 판단 기준일(시나리오 재생용). 생략하면 오늘. 프롬프트에 오늘 날짜 칸이 있으면(prompts.EVENT_MESSAGE_TODAY) 함께 넘긴다.
+    facts_reader: 사전 판정(CPA-110)의 intake 실행기. None 이면 기본 에이전트(default_agent_factory)일 때만 실제 intake 를 쓰고,
+      가짜 에이전트 팩토리(테스트)에서는 사전 판정을 하지 않는다. False 면 끈다.
     """
     with _LOCK:
-        return _start(event_id, Path(workspace), agent_factory, checkpointer, _today(today))
+        return _start(event_id, Path(workspace), agent_factory, checkpointer, _today(today),
+                      _facts_reader(facts_reader, agent_factory))
 
 
 def _today(today: date | str | None) -> date:
     return date.fromisoformat(today) if isinstance(today, str) else (today or date.today())
 
 
-def _start(event_id: str, workspace: Path, agent_factory: AgentFactory, checkpointer: Any, today: date) -> dict:
+def _facts_reader(reader: Any, agent_factory: AgentFactory):
+    if reader is False:
+        return None
+    if reader is None:
+        if agent_factory is not default_agent_factory:
+            return None
+        from .pregate import make_reader
+
+        return make_reader()
+    return reader
+
+
+def _start(event_id: str, workspace: Path, agent_factory: AgentFactory, checkpointer: Any, today: date,
+           reader: Any = None) -> dict:
     rel = event_rel(event_id)
     path = Path(workspace) / rel
     if not path.is_file():
@@ -305,6 +321,10 @@ def _start(event_id: str, workspace: Path, agent_factory: AgentFactory, checkpoi
     dup = _duplicate_gate(event_id, rel, Path(workspace))
     if dup is not None:
         return dup
+    if reader is not None:
+        pre = _intake_gate(event_id, rel, Path(workspace), today, reader)
+        if pre is not None:
+            return pre
     from .build import prompt_version
 
     run_id = uuid.uuid4()   # 첫 invoke의 루트 run id = LangSmith trace id (CPA-4 trace_id)
@@ -348,6 +368,28 @@ def _duplicate_gate(event_id: str, rel: str, workspace: Path) -> dict | None:
     if g.rule != "DUPLICATE":
         _mark_seen(workspace, rel, decision)
     return {**_result("done", pend, None, []), "decision": decision, "by": "gate"}
+
+
+def _intake_gate(event_id: str, rel: str, workspace: Path, today: date, reader) -> dict | None:
+    """사전 판정 2단계(CPA-110): intake 1회 → gate() → 막히면 메인 없이 Decision(by=gate).
+    intake 가 실패하거나 NEED_INFO, gate 가 통과·NEED_INFO 면 None (메인 에이전트가 지금처럼 처리한다)."""
+    from .pregate import decide, run_gate
+
+    try:
+        facts, usage = reader(rel, workspace, today)
+        if not facts or facts.get("status") != "OK":
+            return None
+        decision = decide(run_gate(rel, facts, today, workspace))
+    except Exception:  # noqa: BLE001 — 사전 판정 실패는 메인 에이전트 경로로 넘긴다
+        return None
+    if decision is None:
+        return None
+    pend = {"event": rel, "event_id": event_id, "thread_id": f"{event_id}-gate-{uuid.uuid4().hex[:8]}",
+            "history": [], "trace_id": None, "today": today.isoformat()}
+    _log_decision(workspace, pend, decision, by="gate")
+    _mark_seen(workspace, rel, decision)
+    return {**_result("done", pend, None, []), "decision": decision, "by": "gate", "facts": facts,
+            "intake_usage": usage}
 
 
 def _to_hitl(d: dict, req: dict) -> dict:
