@@ -55,6 +55,7 @@ CPA-39에 따라 실제 채용 사이트 크롤링은 하지 않습니다. 공�
 
 `company, position, deadline, status(open/closed_early), expected_process_weeks(min,max), estimated_prep_hours, company_reapply_policy_months`
 
+- "스케줄러" 단계(S2 2-3, S4 4-2, S5 5-1·5-3)는 제품 기능이 아닙니다. 지금은 정해진 시각에 스스로 깨어나는 기능이 없어서, 평가에서는 재검토(`revisit_due`)를 다시 돌리거나 알림 파일을 inbox에 직접 넣어 재현합니다.
 - 전형 기간 판단은 **(가정)** `expected_process_weeks`의 **상한(max)** 기준으로 합니다. 범위가 목표일에 걸치는 경계 사례는 팀 확정이 필요합니다.
 - "막판" 기준은 **(가정)** 구직 경과율 75% 이상(68일차 이후)입니다. CPA-40은 "막판, 진행 전형 0~1건"만 정했습니다.
 

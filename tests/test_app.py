@@ -187,11 +187,12 @@ def test_streamlit_demo_renders_and_flows():
     assert not at.exception
     next(b for b in at.button if b.label == "남은 메일 전부 도착").click().run()
     assert not at.exception
-    # E13은 E07과 원문이 같아 중복으로 알림 제외 (CPA-105): 승인 대기 2(E07·E01), 알림 제외 7
+    # E07은 E13과 원문이 같아 중복으로 알림 제외 (CPA-105). E13이 먼저 와서 일정 조율 카드가 보인다: 승인 대기 2(E13·E01), 알림 제외 7
     assert any("승인 대기 (2)" in t.label for t in at.tabs)
     assert any("알림 제외 내역 (7)" in t.label for t in at.tabs)
     assert [b.label for b in at.button if b.label.endswith("승인하고 보내기")] == [
-        "2건 승인하고 보내기", "1건 승인하고 보내기"]
+        "1건 승인하고 보내기", "1건 승인하고 보내기"]
+    assert any("대체 일시" in h.proto.body or "조율" in h.proto.body for h in at.get("html"))   # 일정 조율 카드
     next(b for b in at.button if b.label.endswith("승인하고 보내기")).click().run()
     assert not at.exception and any("승인 대기 (1)" in t.label for t in at.tabs)
 
@@ -311,8 +312,8 @@ def test_streamlit_home_today_and_rule_help():
     assert any(" 외 4건" in b for b in bodies)   # 상위 3개 규칙(각 1건) + 나머지 4건 = 7 (CPA-107)
     assert any(e.label.startswith("알림 제외 규칙") for e in at.expander)
     assert any('title="NO_CHANGE">변경 없음</span>' in b for b in bodies)   # 타임라인 규칙 배지는 한국어(코드는 title)
-    draft = [t for t in at.text_input if t.key == "tx-demo-e07-0-draft_path"]
-    assert draft and draft[0].disabled and draft[0].value == "/drafts/e07/reply.md"   # 초안 경로는 수정 칸에서 못 바꿈
+    draft = [t for t in at.text_input if t.key == "tx-demo-e13-0-draft_path"]
+    assert draft and draft[0].disabled and draft[0].value == "/drafts/e13/reply.md"   # 초안 경로는 수정 칸에서 못 바꿈
     assert any("~" in m.value and "\\~" in m.value for m in at.markdown)   # 실행 기록의 물결표는 취소선이 아님
 
 
@@ -453,3 +454,43 @@ def test_streamlit_locks_draft_dir_on_submit_application(tmp_path, monkeypatch):
     draft = next(t for t in at.text_input if t.key == "tx-demo-e01-0-draft_dir")
     assert job.label == "공고" and not job.disabled and job.value == "/companies/stella-lab/jobs/backend.md"
     assert draft.label == "제출 파일" and draft.disabled and draft.value == "/drafts/demo-e01/"
+
+
+def test_streamlit_approval_card_shows_why():
+    """승인 카드 머리에 "이렇게 판단했어요"(H3). 데모는 미리 넣어 둔 사유, 실제 모드는 session.card_reasons."""
+    from streamlit.testing.v1 import AppTest
+
+    be = B.DemoBackend()
+    be.arrive("demo-e13")
+    assert be.pending()[0]["why"] and "과제 기간" in be.pending()[0]["why"][0]
+    at = _entered(AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30)).run()
+    next(b for b in at.button if b.label == "메일 도착").click().run()
+    assert not at.exception
+    assert any("이렇게 판단했어요" in h.proto.body and "과제 기간" in h.proto.body for h in at.get("html"))
+
+
+def test_local_pending_keeps_why(local):
+    """승인 대기 파일(logs/pending)에 why 가 저장되고 화면이 그대로 읽는다. 보고서가 없는 가짜 에이전트면 빈 목록."""
+    assert local.arrive("demo-e07")["status"] == "waiting_approval"
+    assert local.pending()[0]["why"] == []
+
+
+def test_local_backend_updates_application_like_replay(local, monkeypatch):
+    """화면(실제 모드)도 판단이 끝나면 재생처럼 지원 단계를 갱신한다 (안내서 H1). 승인 대기 중에는 하지 않는다."""
+    import agent.replay as R
+    from wsformat.load import read_frontmatter
+
+    facts = {"status": "OK", "kind": "mail_schedule", "company_slug": "core-works", "job_id": "server",
+             "dates": [{"date": "2026-12-18", "time": "14:00", "meaning": "1차 기술면접", "excerpt": "12월 18일"}],
+             "summary": "서류 합격, 1차 면접 12/18"}
+
+    class T:
+        pass
+    trace = T()
+    trace.facts = facts
+    monkeypatch.setattr(R, "record_trace", lambda *a, **k: trace)
+    app = local.ws / "companies" / "core-works" / "applications" / "server.md"
+    assert local.arrive("demo-e07")["status"] == "waiting_approval"
+    assert read_frontmatter(app)[0]["stage"] == "document"   # 승인 대기 중에는 그대로
+    local.resume("demo-e07", {0: {"type": "approve"}})
+    assert read_frontmatter(app)[0]["stage"] == "interview1"

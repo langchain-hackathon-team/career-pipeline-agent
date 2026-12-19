@@ -69,7 +69,8 @@ class DemoBackend:
             return {"status": "done", "event_id": mail_id, "approvals": [], "decision": self._duplicate(mail_id, same)}
         demo = m["demo"]
         if demo.get("approvals"):
-            self._pending[mail_id] = {"event_id": mail_id, "event": f"inbox/{mail_id}.md", "approvals": demo["approvals"]}
+            self._pending[mail_id] = {"event_id": mail_id, "event": f"inbox/{mail_id}.md", "approvals": demo["approvals"],
+                                      "why": [demo["reason"]] if demo.get("reason") else []}   # 카드 근거 (H3)
             return {"status": "waiting_approval", "event_id": mail_id, "approvals": demo["approvals"], "decision": None}
         dec = self._decide(mail_id)
         return {"status": "done", "event_id": mail_id, "approvals": [], "decision": dec}
@@ -213,14 +214,30 @@ class LocalBackend:
         기록 뒤에 승인 대기가 아닌 체크포인트 thread를 지운다(CPA-91)."""
         from agent.replay import prune, record_trace
 
+        trace = None
         try:
-            record_trace(event_id, res, workspace=self.ws,
-                         agent_factory=self.kw.get("agent_factory", self.s.default_agent_factory),
-                         checkpointer=self.kw.get("checkpointer"))
+            trace = record_trace(event_id, res, workspace=self.ws,
+                                 agent_factory=self.kw.get("agent_factory", self.s.default_agent_factory),
+                                 checkpointer=self.kw.get("checkpointer"))
         except Exception:  # noqa: BLE001 — 기록 실패로 판단·승인 흐름을 멈추지 않는다
             pass
+        self._after_decision(event_id, res, trace)
         prune(self.ws, self.kw.get("checkpointer"))   # CPA-91: after record_trace, keep only pending threads
         return res
+
+    def _after_decision(self, event_id: str, res: dict, trace: Any) -> None:
+        """판단이 끝났으면 재생과 같게 지원 단계를 갱신하고 새 공고를 등록한다 (안내서 H1). 승인 대기 중에는 하지 않는다.
+        facts 는 실행 기록(intake 결과), 사전 판정으로 끝났으면 결과에 실린 것을 쓴다."""
+        from agent import records
+
+        decision = res.get("decision") or {}
+        facts = (getattr(trace, "facts", None) if trace else None) or res.get("facts")
+        if res.get("status") != "done" or not facts or not decision.get("decision"):
+            return
+        try:
+            records.after_decision(event_id, facts, decision, self.today or date.today(), workspace=self.ws)
+        except Exception:  # noqa: BLE001 — 기록 실패로 판단·승인 흐름을 멈추지 않는다
+            pass
 
     def run_trace(self, event_id: str) -> str | None:
         return _read(self.ws / "logs" / "runs" / f"{event_id}.md")
