@@ -5,7 +5,7 @@ from agent import prompts
 from agent.guard import UNUSED_FILE_TOOLS, ToolFilter
 
 from .common import READ_ONLY, SONNET, resolve_model, structured
-from .hooks import EvidenceRequired, PaceFromTool, StructuredOutputRetry
+from .hooks import EvidenceRequired, OverlapEvidence, PaceFromTool, StructuredOutputRetry
 from .reports import StrategyReport
 from .tools import make_tools
 
@@ -28,7 +28,8 @@ def spec(workspace=None, tools: dict | None = None) -> dict:
         "tools": [tools["compute_pace_tool"]],
         "skills": ["/skills/hiring-timeline/", "/skills/pace-strategy/"],
         "permissions": READ_ONLY,
+        # after_agent는 역순: EvidenceRequired → PaceFromTool → OverlapEvidence(CPA-98, USER_REJECTED 전환 뒤)
         "middleware": [StructuredOutputRetry(NAME), ToolFilter(UNUSED_FILE_TOOLS, prompts.SUBAGENT_TOOL_HIDDEN),  # CPA-96 retry, CPA-93 filter
-                       PaceFromTool(), EvidenceRequired()],
+                       OverlapEvidence(workspace), PaceFromTool(), EvidenceRequired()],
         "response_format": structured(model, StrategyReport),
     }
