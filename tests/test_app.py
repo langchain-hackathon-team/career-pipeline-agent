@@ -41,10 +41,25 @@ def test_demo_approve_edit_reject():
     out = be.resume("demo-e07", dec)
     assert out["decision"]["rule"] == "FIT"
     assert [o["date"] for o in be.outbox("demo-e07") if o["action"] == "add_calendar_event"] == ["2026-12-21"]
+    be = B.DemoBackend()   # E13은 E07과 원문이 같아 따로 본다 (CPA-105)
     be.arrive("demo-e13")
     be.resume("demo-e13", B.all_decisions(be.pending()[0]["approvals"], "reject", "일정이 맞지 않아요"))
     last = be.decisions("approval")[-1]
     assert last["choice"] == "reject" and "다시 하지 않을게요" in B.result_line(last, [])
+
+
+def test_demo_same_source_mail_is_silent_duplicate():
+    """CPA-105: E07·E13은 원문이 같다. 실제 재생처럼 나중에 온 쪽은 에이전트 없이 SILENT·DUPLICATE."""
+    be = B.DemoBackend()
+    be.arrive("demo-e07")
+    r = be.arrive("demo-e13")
+    assert r["status"] == "done" and r["approvals"] == []
+    assert (r["decision"]["decision"], r["decision"]["rule"]) == ("SILENT", "DUPLICATE")
+    assert [p["event_id"] for p in be.pending()] == ["demo-e07"]          # 모순되는 두 번째 승인 카드가 없다
+    assert be.run_trace("demo-e13") is None and be.drafts("demo-e13") == {}
+    assert "DUPLICATE" in {row["rule"] for row in B.silence_rows(be.decisions())}
+    other = B.DemoBackend()                                               # 처음 고르면 일정 조율 카드 그대로
+    assert other.arrive("demo-e13")["status"] == "waiting_approval"
 
 
 def test_demo_missing_decision_executes_nothing():
@@ -172,12 +187,13 @@ def test_streamlit_demo_renders_and_flows():
     assert not at.exception
     next(b for b in at.button if b.label == "남은 메일 전부 도착").click().run()
     assert not at.exception
-    assert any("승인 대기" in t.label and "3" in t.label for t in at.tabs)
-    assert any("알림 제외 내역 (6)" in t.label for t in at.tabs)
+    # E13은 E07과 원문이 같아 중복으로 알림 제외 (CPA-105): 승인 대기 2(E07·E01), 알림 제외 7
+    assert any("승인 대기 (2)" in t.label for t in at.tabs)
+    assert any("알림 제외 내역 (7)" in t.label for t in at.tabs)
     assert [b.label for b in at.button if b.label.endswith("승인하고 보내기")] == [
-        "2건 승인하고 보내기", "1건 승인하고 보내기", "1건 승인하고 보내기"]
+        "2건 승인하고 보내기", "1건 승인하고 보내기"]
     next(b for b in at.button if b.label.endswith("승인하고 보내기")).click().run()
-    assert not at.exception and any("승인 대기 (2)" in t.label for t in at.tabs)
+    assert not at.exception and any("승인 대기 (1)" in t.label for t in at.tabs)
 
 
 def test_calendar_change_card_and_failed_badge(tmp_path):
@@ -204,6 +220,7 @@ def test_demo_run_trace_for_every_demo_mail():
     be = B.DemoBackend()
     assert be.run_trace("demo-e07") is None
     for m in B.DEMO_MAILS:
+        be = B.DemoBackend()   # 메일마다 새로: 원문이 같은 메일(E07·E13)은 함께 오면 사전 차단돼 기록이 없다 (CPA-105)
         be.arrive(m["id"])
         text = be.run_trace(m["id"])
         assert text and "플래닝 (write_todos)" in text and "서브에이전트" in text, m["id"]
@@ -289,8 +306,8 @@ def test_streamlit_home_today_and_rule_help():
     next(b for b in at.button if b.label == "남은 메일 전부 도착").click().run()
     assert not at.exception
     bodies = [h.proto.body for h in at.get("html")]
-    assert any("지금 할 일" in b and "그 밖에 승인 대기 2건" in b for b in bodies)
-    assert any("조용히 넘긴 메일 6건" in b for b in bodies)
+    assert any("지금 할 일" in b and "그 밖에 승인 대기 1건" in b for b in bodies)
+    assert any("조용히 넘긴 메일 7건" in b for b in bodies)
     assert any(e.label.startswith("알림 제외 규칙") for e in at.expander)
     assert any('title="NO_CHANGE">변경 없음</span>' in b for b in bodies)   # 타임라인 규칙 배지는 한국어(코드는 title)
     draft = [t for t in at.text_input if t.key == "tx-demo-e07-0-draft_path"]
