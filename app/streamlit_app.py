@@ -58,6 +58,7 @@ st.html("""<style>
 .pp-act{display:grid;grid-template-columns:28px 1fr;gap:12px;padding:16px;border:1px solid var(--line);border-radius:12px;margin-top:12px}
 .pp-act .no{width:28px;height:28px;border-radius:8px;background:var(--black);color:#fff;font-weight:700;font-size:14px;
   display:flex;align-items:center;justify-content:center}
+.pp-why{margin-top:12px;padding:12px 16px;border-radius:12px;background:var(--line)}.pp-why ul{margin:6px 0 0 18px;font-size:14px;line-height:20px}
 .pp-kv{display:grid;grid-template-columns:88px 1fr;gap:4px 12px;font-size:14px;line-height:20px;margin:8px 0 0}
 .pp-kv dt{color:var(--muted);font-weight:500}.pp-kv dd{margin:0;font-weight:500;word-break:break-all}
 .pp-draft{background:var(--canvas);border-radius:12px;padding:16px;font-size:15px;line-height:24px;margin-top:12px;white-space:pre-wrap}
@@ -105,8 +106,9 @@ def revisit_html(r: dict) -> str:
     return f'<span class="pp-badge b-defer">{d[5:7]}/{d[8:10]}에 다시 봐요</span>' if len(d) == 10 else ""
 
 
-def approval_html(meta: dict, reqs: list[dict], drafts: dict[str, str]) -> tuple[str, set[str]]:
-    """승인 카드의 보여 주기 부분(머리·행동별 표·초안). 카드에 넣은 초안 이름도 돌려준다."""
+def approval_html(meta: dict, reqs: list[dict], drafts: dict[str, str], why: list[str] | None = None) -> tuple[str, set[str]]:
+    """승인 카드의 보여 주기 부분(머리·판단 근거·행동별 표·초안). 카드에 넣은 초안 이름도 돌려준다.
+    why: 서브에이전트 보고서에서 코드가 뽑은 "이렇게 판단했어요" 줄(메일에서 온 글자가 섞일 수 있어 모두 esc)."""
     used: set[str] = set()
     acts = []
     for a in reqs:
@@ -123,6 +125,9 @@ def approval_html(meta: dict, reqs: list[dict], drafts: dict[str, str]) -> tuple
             f'<span class="meta">받은 날 {esc(meta.get("received", ""))}</span></div>'
             f'<h3>{esc(subject_of(meta))}</h3><p class="meta">{esc(sender_of(meta))}</p>'
             f'<p style="margin-top:16px">아래 {len(reqs)}가지를 하려고 해요. 누르기 전에는 아무것도 보내지 않아요.</p>')
+    if why:
+        head += ('<div class="pp-why"><b>이렇게 판단했어요</b><ul>'
+                 + "".join(f"<li>{esc(w)}</li>" for w in why) + "</ul></div>")
     return f'<div class="pp">{head}{"".join(acts)}</div>', used
 
 
@@ -424,7 +429,7 @@ with tab_ap:
         meta = be.meta(eid)
         with st.container(border=True):
             drafts = be.drafts(eid)
-            card, used = approval_html(meta, reqs, drafts)
+            card, used = approval_html(meta, reqs, drafts, p.get("why"))
             st.html(card)   # 초안은 여기서 고치지 않는다(카드 뒤 초안이 바뀌면 executor 가 실행을 멈춤)
             for name, text in drafts.items():
                 if name not in used:

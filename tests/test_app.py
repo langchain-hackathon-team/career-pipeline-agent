@@ -454,3 +454,22 @@ def test_streamlit_locks_draft_dir_on_submit_application(tmp_path, monkeypatch):
     draft = next(t for t in at.text_input if t.key == "tx-demo-e01-0-draft_dir")
     assert job.label == "공고" and not job.disabled and job.value == "/companies/stella-lab/jobs/backend.md"
     assert draft.label == "제출 파일" and draft.disabled and draft.value == "/drafts/demo-e01/"
+
+
+def test_streamlit_approval_card_shows_why():
+    """승인 카드 머리에 "이렇게 판단했어요"(H3). 데모는 미리 넣어 둔 사유, 실제 모드는 session.card_reasons."""
+    from streamlit.testing.v1 import AppTest
+
+    be = B.DemoBackend()
+    be.arrive("demo-e13")
+    assert be.pending()[0]["why"] and "과제 기간" in be.pending()[0]["why"][0]
+    at = _entered(AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30)).run()
+    next(b for b in at.button if b.label == "메일 도착").click().run()
+    assert not at.exception
+    assert any("이렇게 판단했어요" in h.proto.body and "과제 기간" in h.proto.body for h in at.get("html"))
+
+
+def test_local_pending_keeps_why(local):
+    """승인 대기 파일(logs/pending)에 why 가 저장되고 화면이 그대로 읽는다. 보고서가 없는 가짜 에이전트면 빈 목록."""
+    assert local.arrive("demo-e07")["status"] == "waiting_approval"
+    assert local.pending()[0]["why"] == []

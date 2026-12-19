@@ -69,7 +69,8 @@ class DemoBackend:
             return {"status": "done", "event_id": mail_id, "approvals": [], "decision": self._duplicate(mail_id, same)}
         demo = m["demo"]
         if demo.get("approvals"):
-            self._pending[mail_id] = {"event_id": mail_id, "event": f"inbox/{mail_id}.md", "approvals": demo["approvals"]}
+            self._pending[mail_id] = {"event_id": mail_id, "event": f"inbox/{mail_id}.md", "approvals": demo["approvals"],
+                                      "why": [demo["reason"]] if demo.get("reason") else []}   # 카드 근거 (H3)
             return {"status": "waiting_approval", "event_id": mail_id, "approvals": demo["approvals"], "decision": None}
         dec = self._decide(mail_id)
         return {"status": "done", "event_id": mail_id, "approvals": [], "decision": dec}
