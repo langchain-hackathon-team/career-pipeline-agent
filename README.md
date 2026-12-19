@@ -22,10 +22,11 @@ pytest                                                 # 모델을 부르지 않
    사이드바에서 "새로 도착할 메일·공고"를 고르고 **메일 도착**을 누르면, 판단 결과와 승인 카드가 뜹니다. 승인 대기 탭에서 승인·수정·거절을 해 볼 수 있고, 카드의 "에이전트가 한 일"에서 계획·서브에이전트·근거 파일을 봅니다. 데모 모드의 판단은 미리 실행해 둔 결과입니다.
 2. **실제 모델로 회귀 시나리오 채점:** `.env.example`을 `.env`로 복사하고 `ANTHROPIC_API_KEY`를 넣은 뒤
    `python -m agent.scenarios --env .env` (시나리오 14개, 10~15분, API 비용 발생). 결과는 `runs/<시각>/summary.md`에 정답과 나란히 표로 남습니다.
-3. **예제 inbox 재생:** `python -m agent.replay --workspace workspace --today 2026-12-14`
+3. **예제 inbox 재생:** `workspace/inbox/`는 처음에 비어 있으니, 시나리오의 메일을 하나 넣고 재생합니다(키 필요).
+   `cp tests/scenarios/E07/inbox/*.md workspace/inbox/ && python -m agent.replay --workspace workspace --today 2026-12-14`
    승인 요청은 모두 승인한 것으로 처리하고(거절은 `--reject "이유"`), 회신·지원은 `workspace/outbox/`에 기록만 하는 모의 실행입니다. 재생은 `workspace/`의 파일을 옮기므로, 처음 상태로 되돌리려면 `git restore workspace && git clean -fdx workspace`.
 
-구글 캘린더·Gmail 연동은 선택이며 기본은 꺼져 있습니다(아래 각 절). LangSmith 추적은 `.env`의 `LANGSMITH_*`를 채우면 켜집니다.
+구글 캘린더·Gmail 연동은 선택이며 기본은 꺼져 있습니다(아래 각 절). LangSmith 추적은 기본으로 꺼져 있고, `.env`에 `LANGSMITH_API_KEY`를 넣고 `LANGSMITH_TRACING=true`로 바꾸면 켜집니다.
 
 ## 폴더 구조와 작업 영역
 
@@ -133,7 +134,7 @@ python -m agent.gmail_import --env .env            # 라벨 메일 → inbox (�
 
 1. 설치: `pip install -c requirements.lock.txt -e ".[dev,app]"` (위 "시작하기")
 2. `.env`: `.env.example`을 복사해 `ANTHROPIC_API_KEY`를 넣습니다. `AGENT_MODEL`을 비우면 `anthropic:claude-sonnet-5-5`
-3. inbox 이벤트 재생: 예제 데이터는 2026-12-14 주 기준이라 기준일을 꼭 넣습니다. `.env`는 자동으로 읽습니다(`--env`로 경로 지정)
+3. inbox 이벤트 재생: `workspace/inbox/`는 비어 있으니 `tests/scenarios/<E번호>/inbox/*.md`를 복사해 넣습니다(예: E07 면접 안내). 예제 데이터는 2026-12-14 주 기준이라 기준일을 꼭 넣습니다. `.env`는 자동으로 읽습니다(`--env`로 경로 지정)
 
 ```bash
 python -m agent.replay --workspace workspace --today 2026-12-14            # 승인 요청은 모두 승인
