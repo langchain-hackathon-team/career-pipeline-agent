@@ -68,6 +68,14 @@ def test_model_facing_text_has_no_issue_ids():
     assert {k: v for k, v in hits.items() if v} == {}
 
 
+def test_cpa95_mail_reply_instructions():
+    # 시간 변경 메일은 회신 초안, 수락 회신에는 새 일시만, 공고 요건이 비어도 회신은 NEED_INFO 아님
+    agents_md = (WORKSPACE / "AGENTS.md").read_text(encoding="utf-8")
+    assert "시간이 바뀐 메일의 초안 종류는 전형 메일 회신" in agents_md
+    assert "새 일시만 쓴다" in prompts.WRITER_PROMPT
+    assert "공고 요건이 비어 있어도 NEED_INFO를 내지 않는다" in prompts.WRITER_PROMPT
+
+
 # ---- CPA-52: 핏 채점 경계 문장. 이해·관심·협업 도구 요건과 기술 이름 없는 결과 줄 ----
 
 def test_fit_scoring_boundary_rules():

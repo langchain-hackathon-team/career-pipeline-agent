@@ -246,7 +246,24 @@ REJECT_REASONS = ["지금은 하지 않을래요", "일정이 맞지 않아요",
 
 ARG_LABEL = {"to": "받는 사람", "draft_path": "초안", "date": "날짜", "start": "시작", "end": "끝", "kind": "종류",
              "company": "회사", "title": "제목", "posting_path": "공고", "role": "직무", "proposal": "제안",
-             "replaces_date": "바꾸기 전 날짜"}
+             "replaces_date": "바꾸기 전 날짜", "job_path": "공고", "draft_dir": "제출 파일"}
+
+# '수정 후 승인'에서 값을 바꾸지 못하게 잠그는 인자. 초안 파일·폴더 경로를 바꾸면
+# 실행기(executor)의 초안 해시 검증을 우회할 수 있어 화면에서도 편집을 막는다.
+LOCKED_ARGS = ("draft_path", "draft_dir")
+
+
+def arg_locked(key: str) -> bool:
+    """승인 카드 '수정 후 승인'에서 잠글 인자인지."""
+    return key in LOCKED_ARGS
+
+
+def resolve_today(text: Any, default: str) -> tuple[str, bool]:
+    """사이드바 '판단 기준일' 입력 → (적용할 YYYY-MM-DD, 형식이 맞는지). 비었거나 틀리면 기본값으로."""
+    try:
+        return date.fromisoformat(str(text if text is not None else "").strip()).isoformat(), True
+    except ValueError:
+        return date.fromisoformat(default).isoformat(), False
 
 
 def approval_text(a: dict) -> str:
@@ -410,6 +427,10 @@ def error_text(e: BaseException) -> str:
         return "모델 키를 찾지 못했어요. 저장소 루트 .env 의 ANTHROPIC_API_KEY 를 확인해 주세요. 메일은 '다시 판단'에 남아 있어요."
     if "rate" in low and "limit" in low or "429" in low or "overloaded" in low or "529" in low:
         return "모델이 잠시 바빠요. 잠시 뒤 '다시 판단'을 눌러 주세요."
+    # Anthropic 400: workspace 사용 한도·크레딧 소진. 날것의 BadRequestError 대신 할 일을 알려 준다.
+    if "usage limit" in low or "credit balance" in low or ("400" in low and "invalid_request_error" in low):
+        return ("모델 API 사용 한도나 크레딧을 다 썼어요. Anthropic 콘솔에서 사용량·결제(크레딧)를 확인해 주세요. "
+                "키 없이 화면만 보려면 사이드바에서 '데모' 모드를 고르면 돼요. 메일은 '다시 판단'에 남아 있어요.")
     return f"판단 중 오류가 났어요({type(e).__name__}). 메일은 '다시 판단'에 남아 있어요. {first[:200]}".strip()
 
 
