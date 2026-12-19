@@ -89,6 +89,13 @@ def _timeline_step(event_path, company_slug, job_id, today, deadline, process_we
         kwargs = {"deadline": deadline or None, "process_weeks": process_weeks,
                   "company_type": company_type or "unknown"}
         return ("", today), kwargs, True, ""
+    if process_weeks:
+        # Gmail로 온 공고는 kind: mail로 저장된다. 원문에 전형 기간이 적혀 있어 intake가 뽑았으면 새 공고처럼 전형 기간을 본다.
+        # 마감만 있는 메일(리크루터 제안 등)은 회사 유형 기본값으로 추정하게 되므로 지금처럼 메인 판단에 맡긴다.
+        # (진행 중 전형 메일은 gate가 따로 건너뛴다)
+        kwargs = {"deadline": deadline or None, "process_weeks": process_weeks,
+                  "company_type": company_type or "unknown"}
+        return ("", today), kwargs, True, ""
     return (), {}, False, "공고가 아닌 이벤트이고 job_id 없음"
 
 

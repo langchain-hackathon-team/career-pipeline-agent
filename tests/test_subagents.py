@@ -424,3 +424,20 @@ def test_intake_reads_range_weeks_as_upper_bound():
     desc = EventFacts.model_json_schema()["properties"]["process_weeks"]["description"]
     assert "범위면 큰 값" in desc and "범위면 큰 값" in prompts.INTAKE_PROMPT
     assert "process_weeks" in prompts.INTAKE_PROMPT
+
+
+def test_gate_gmail_job_mail_checks_timeline_with_facts(real_ws):
+    # Gmail로 온 공고는 kind: mail로 저장된다(CPA-123). intake가 마감·전형 기간을 넘기면 새 공고처럼 전형 기간 검사
+    path = _mail(real_ws, "g01", "스텔라랩", sender="hr@stella.example", subject="[스텔라랩] 2027 공채 안내")
+    r = sub_tools.gate(path, "", "", "2026-12-16", deadline="2027-02-20", process_weeks=8, company_type="large")
+    assert r.blocked and r.rule == "TIMELINE", r
+    # 전형 기간이 없는 메일(마감만 있는 리크루터 제안 등)은 지금처럼 전형 기간을 건너뛴다
+    for kw in ({}, {"deadline": "2026-12-24"}):
+        r = sub_tools.gate(path, "", "", "2026-12-16", **kw)
+        assert "TIMELINE" not in [c.rule for c in r.checks], kw
+
+
+def test_gate_ongoing_mail_with_deadline_still_skips_timeline(real_ws):
+    # 진행 중 전형 회사(누리랩)의 메일은 intake가 날짜를 넘겨도 전형 기간으로 막지 않는다
+    r = sub_tools.gate(_mail(real_ws, "m03", "누리랩"), "nuri-lab", "", "2026-12-16", deadline="2026-12-01", process_weeks=8)
+    assert not r.blocked, r
