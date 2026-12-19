@@ -187,11 +187,12 @@ def test_streamlit_demo_renders_and_flows():
     assert not at.exception
     next(b for b in at.button if b.label == "남은 메일 전부 도착").click().run()
     assert not at.exception
-    # E13은 E07과 원문이 같아 중복으로 알림 제외 (CPA-105): 승인 대기 2(E07·E01), 알림 제외 7
+    # E07은 E13과 원문이 같아 중복으로 알림 제외 (CPA-105). E13이 먼저 와서 일정 조율 카드가 보인다: 승인 대기 2(E13·E01), 알림 제외 7
     assert any("승인 대기 (2)" in t.label for t in at.tabs)
     assert any("알림 제외 내역 (7)" in t.label for t in at.tabs)
     assert [b.label for b in at.button if b.label.endswith("승인하고 보내기")] == [
-        "2건 승인하고 보내기", "1건 승인하고 보내기"]
+        "1건 승인하고 보내기", "1건 승인하고 보내기"]
+    assert any("대체 일시" in h.proto.body or "조율" in h.proto.body for h in at.get("html"))   # 일정 조율 카드
     next(b for b in at.button if b.label.endswith("승인하고 보내기")).click().run()
     assert not at.exception and any("승인 대기 (1)" in t.label for t in at.tabs)
 
@@ -311,8 +312,8 @@ def test_streamlit_home_today_and_rule_help():
     assert any(" 외 4건" in b for b in bodies)   # 상위 3개 규칙(각 1건) + 나머지 4건 = 7 (CPA-107)
     assert any(e.label.startswith("알림 제외 규칙") for e in at.expander)
     assert any('title="NO_CHANGE">변경 없음</span>' in b for b in bodies)   # 타임라인 규칙 배지는 한국어(코드는 title)
-    draft = [t for t in at.text_input if t.key == "tx-demo-e07-0-draft_path"]
-    assert draft and draft[0].disabled and draft[0].value == "/drafts/e07/reply.md"   # 초안 경로는 수정 칸에서 못 바꿈
+    draft = [t for t in at.text_input if t.key == "tx-demo-e13-0-draft_path"]
+    assert draft and draft[0].disabled and draft[0].value == "/drafts/e13/reply.md"   # 초안 경로는 수정 칸에서 못 바꿈
     assert any("~" in m.value and "\\~" in m.value for m in at.markdown)   # 실행 기록의 물결표는 취소선이 아님
 
 

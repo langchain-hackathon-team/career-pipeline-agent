@@ -294,7 +294,7 @@ def show_landing() -> None:
     st.html('<div class="pp-land"><div class="steps">'
             '<div><span class="n">01 메일을 읽어요</span><h3>받은 메일·공고 정리</h3><p>채용 메일과 공고를 읽고 같은 원문은 미리 걸러요.</p></div>'
             '<div><span class="n">02 거꾸로 계산해요</span><h3>마감일 역산·알림 제외 규칙</h3><p>중복·쿨다운·일정·주간 여력을 코드로 확인해요.</p></div>'
-            '<div><span class="n">03 승인을 받아요</span><h3>초안과 함께 한 번에</h3><p>회신·일정 등록·지원서 제출은 누르기 전까지 보내지 않아요.</p></div>'
+            '<div><span class="n">03 승인을 받아요</span><h3>초안과 함께 한 번에</h3><p>회신·일정 등록은 누르기 전까지 보내지 않고, 지원서는 초안까지만 준비해요.</p></div>'
             '</div></div>')
 
 
