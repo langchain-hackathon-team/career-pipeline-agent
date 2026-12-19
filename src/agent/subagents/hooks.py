@@ -560,3 +560,137 @@ class PaceFromTool(AgentMiddleware):
 
         update["evidence"] = evidence
         return {"structured_response": report.model_copy(update=update)}
+
+
+# ---------- 항상 읽는 파일 미리 채우기 (CPA-102 옵션 C) ----------
+
+# 위임 문장에서 이벤트를 찾는 순서: /inbox/<id>.md → event-id=<id>·이벤트 id: <id> → /drafts/<id>/
+_INBOX_EVENT = re.compile(r"/?inbox/([\w.-]+?)\.md")
+_EVENT_ID_HINTS = (
+    re.compile(r"event[-_ ]?id\s*[=:]?\s*[`'\"]?([\w.-]+)", re.IGNORECASE),
+    re.compile(r"이벤트\s*id\s*[=:]?\s*[`'\"]?([\w.-]+)", re.IGNORECASE),
+    re.compile(r"/?drafts/([\w.-]+)/"),
+)
+# writer가 이벤트 종류별로 항상 읽는 파일. 메일 회신은 이력서를 거의 읽지 않아 preferences만 (plans/CPA-102.md 표)
+WRITER_PREFILL = {
+    "job": ("/my/resume.md", "/my/essays.md", "/my/preferences.md"),
+    "mail": ("/my/preferences.md",),
+}
+COMPANIES_DIR = "/companies/"
+PREFILL_ID = "prefill_{n}"
+
+
+def prefill_event(text: str, workspace=None) -> str | None:
+    """위임 문장의 이벤트 경로(/inbox/<id>.md). workspace에 그 파일이 있을 때만, 못 찾으면 None."""
+    from rules import workspace as wsf
+
+    ids = [m.group(1) for m in _INBOX_EVENT.finditer(text)]
+    for pattern in _EVENT_ID_HINTS:
+        ids += [m.group(1).rstrip(".") for m in pattern.finditer(text)]
+    for eid in ids:
+        try:
+            if eid and wsf.resolve(f"inbox/{eid}.md", workspace).is_file():
+                return f"/inbox/{eid}.md"
+        except ValueError:
+            continue
+    return None
+
+
+def _event_kind(event_path: str, workspace=None) -> str | None:
+    from rules import workspace as wsf
+    from wsformat.load import read_frontmatter
+
+    try:
+        meta, _ = read_frontmatter(wsf.resolve(wsf.rel(event_path), workspace))
+    except (OSError, ValueError, TypeError):
+        return None
+    return meta.get("kind") if isinstance(meta, dict) else None
+
+
+def prefill_calls(agent: str, event_path: str, workspace=None) -> list[tuple[str, dict]]:
+    """미리 채울 (도구 이름, 인자) 목록. 경로는 에이전트가 보는 가상 루트 기준('/inbox/e07.md')."""
+    from rules import workspace as wsf
+
+    calls = [("read_file", {"file_path": event_path})]
+    if agent == "intake":
+        calls.append(("ls", {"path": COMPANIES_DIR}))
+    elif agent == "writer":
+        for p in WRITER_PREFILL.get(_event_kind(event_path, workspace), ()):
+            if wsf.resolve(wsf.rel(p), workspace).is_file():  # 없는 파일은 건너뛴다(지금처럼 모델이 판단)
+                calls.append(("read_file", {"file_path": p}))
+    return calls
+
+
+class PrefillReads(AgentMiddleware):
+    """intake·writer가 매번 처음에 읽는 파일을 코드가 미리 읽어 둔다 (CPA-102 옵션 C).
+
+    위임 메시지 뒤에 "read_file(·ls)를 불렀고 도구가 결과를 돌려줬다"는 메시지 쌍(AIMessage tool_calls +
+    ToolMessage)을 붙인다. 모델은 이미 읽은 상태로 시작하므로 읽기 턴(= 문맥 재전송)이 준다.
+    원문은 지금처럼 도구 결과 역할로 들어간다(E12 노출면 그대로). 결과 문자열은 deepagents의 실제
+    read_file·ls 도구(같은 backend·권한)를 불러 만든다. 이벤트를 못 찾으면 아무것도 붙이지 않는다.
+    """
+
+    def __init__(self, agent: str, workspace=None, permissions=None):
+        super().__init__()
+        self.agent = agent
+        self.workspace = workspace  # CPA-54: 서브에이전트 backend와 같은 폴더
+        self.permissions = permissions
+        self._tools = None
+
+    @property
+    def name(self) -> str:
+        return f"PrefillReads[{self.agent}]"
+
+    def _file_tools(self) -> dict:
+        if self._tools is None:
+            from deepagents.backends import FilesystemBackend
+            from deepagents.middleware.filesystem import FilesystemMiddleware
+
+            from rules import workspace as wsf
+
+            fs = FilesystemMiddleware(backend=FilesystemBackend(root_dir=wsf.root(self.workspace), virtual_mode=True),
+                                      tools=["ls", "read_file"], permissions=self.permissions)
+            self._tools = {t.name: t for t in fs.tools}
+        return self._tools
+
+    def _run(self, name: str, args: dict, call_id: str):
+        from langchain.tools import ToolRuntime
+        from langchain_core.messages import ToolMessage
+
+        runtime = ToolRuntime(state={"messages": []}, context=None, config={}, stream_writer=lambda *_: None,
+                              tool_call_id=call_id, store=None)
+        try:
+            out = self._file_tools()[name].func(runtime=runtime, **args)
+        except Exception:  # noqa: BLE001 - 미리 읽기는 최적화일 뿐, 실패하면 모델이 직접 읽는다
+            _log.warning("미리 읽기 실패, 건너뜀: %s %s", name, args, exc_info=True)
+            return None
+        if not isinstance(out, ToolMessage) or out.status == "error":
+            return None
+        return out
+
+    def prefill(self, messages: list) -> list:
+        """붙일 메시지 [AIMessage, ToolMessage...]. 붙일 것이 없으면 []."""
+        from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+        if any(isinstance(m, (AIMessage, ToolMessage)) for m in messages):
+            return []  # 이미 시작한 대화에는 넣지 않는다
+        first = next((m for m in messages if isinstance(m, HumanMessage)), None)
+        if first is None:
+            return []
+        event = prefill_event(first.text, self.workspace)
+        if event is None:
+            return []
+        calls, results = [], []
+        for name, args in prefill_calls(self.agent, event, self.workspace):
+            call_id = PREFILL_ID.format(n=len(calls) + 1)
+            result = self._run(name, args, call_id)
+            if result is not None:
+                calls.append({"name": name, "args": args, "id": call_id, "type": "tool_call"})
+                results.append(result)
+        if not calls:
+            return []
+        return [AIMessage(content="", tool_calls=calls), *results]
+
+    def before_agent(self, state, runtime):
+        added = self.prefill(state["messages"])
+        return {"messages": added} if added else None

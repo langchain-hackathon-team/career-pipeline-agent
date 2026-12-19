@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 50 610 610" role="img" aria-label="PassPort">
+<title>PassPort</title>
+<rect y="50" width="610" height="610" rx="140" fill="#10110E"/>
+<g id="mascot">
+<path fill="#BBFF00" d="M254 419L364 232C391 187 449 176 493 203C539 231 550 289 523 334L363 565C329 613 263 620 216 582L100 491C64 462 59 410 89 375C119 339 174 337 206 366Z"/>
+<g fill="#10110E"><rect x="386" y="258" width="34" height="68" rx="17"/><rect x="451" y="258" width="34" height="68" rx="17"/></g>
+</g>
+</svg>

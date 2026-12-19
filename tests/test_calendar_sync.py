@@ -163,6 +163,7 @@ def test_upsert_changed_or_cancelled_is_updated():
 
 
 def test_from_env(monkeypatch):
+    monkeypatch.setattr(cs, "missing_google_libs", lambda: [])   # 라이브러리가 있다고 보고 설정만 검사 (CPA-107)
     monkeypatch.delenv("CALENDAR_SYNC", raising=False)
     assert cs.from_env() is None
     monkeypatch.setenv("CALENDAR_SYNC", "google")

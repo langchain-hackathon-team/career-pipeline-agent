@@ -365,7 +365,7 @@ quiet = silence_rows(log)
 
 
 def today_html(pend: list[dict], quiet: list[dict], log: list[dict]) -> tuple[str, str]:
-    """홈 '오늘' 2:1. 왼쪽은 가장 먼저 볼 승인 1건, 오른쪽은 넣은 일정과 조용히 넘긴 메일 요약."""
+    """홈 '오늘' 2:1. 왼쪽은 가장 먼저 볼 승인 1건, 오른쪽은 넣은 일정과 알림 제외한 메일 요약."""
     if pend:
         p = pend[0]
         acts = "".join(f'<li>{esc(ACTION_LABEL.get(a["name"], a["name"]))}</li>' for a in p["approvals"])
@@ -383,10 +383,13 @@ def today_html(pend: list[dict], quiet: list[dict], log: list[dict]) -> tuple[st
     counts: dict[str, int] = {}
     for r in quiet:
         counts[r.get("rule") or ""] = counts.get(r.get("rule") or "", 0) + 1
-    top = " · ".join(f"{RULE_LABEL.get(k, k)} {n}" for k, n in sorted(counts.items(), key=lambda kv: -kv[1])[:3])
+    ranked = sorted(counts.items(), key=lambda kv: -kv[1])
+    top = " · ".join(f"{RULE_LABEL.get(k, k)} {n}" for k, n in ranked[:3])
+    rest = sum(n for _, n in ranked[3:])
+    top += f" 외 {rest}건" if rest else ""   # 합계가 위 건수와 맞게 (CPA-107)
     sched = f'<ul style="margin:4px 0 12px 18px">{sched}</ul>' if sched else '<p class="meta" style="margin-bottom:12px">아직 넣은 일정이 없어요</p>'
     right = (f'<div class="pp pp-today"><b>넣은 일정</b>{sched}'
-             f'<b>조용히 넘긴 메일 {len(quiet)}건</b><p class="meta">{esc(top) or "아직 없어요"}</p></div>')
+             f'<b>알림 제외한 메일 {len(quiet)}건</b><p class="meta">{esc(top) or "아직 없어요"}</p></div>')
     return left, right
 
 

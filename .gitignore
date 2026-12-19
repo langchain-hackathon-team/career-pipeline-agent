@@ -13,6 +13,7 @@ workspace/outbox/*
 
 # 이벤트 재생 (CPA-8): 처리한 이벤트 사본, 시나리오 실행 결과
 workspace/logs/processed/
+workspace/logs/*.sqlite
 runs/
 # 데모 모드 실행 기록(가상 데이터, CPA-26)은 저장소에 둔다
 !app/demo/runs/

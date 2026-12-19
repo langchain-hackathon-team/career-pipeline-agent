@@ -1,5 +1,6 @@
 """CPA-44 프롬프트 관리 규칙: 공통 가드레일·프롬프트 버전·hook."""
 import json
+import re
 import subprocess
 import sys
 
@@ -53,16 +54,22 @@ def test_strategy_shift_card_sentence_rules():
     assert "days_left" in prompts.COMPUTE_PACE_TOOL
 
 
-@pytest.mark.parametrize("path, at", [
-    ("src/agent/prompts.py", 1), ("workspace/AGENTS.md", 0), ("workspace/skills/pace-strategy/SKILL.md", 4),
-])
-def test_changed_prompt_files_carry_change_line(path, at):
-    line = (REPO / path).read_text(encoding="utf-8").splitlines()[at]
+def test_change_line_lives_in_prompts_docstring():
+    line = (REPO / "src/agent/prompts.py").read_text(encoding="utf-8").splitlines()[1]
     assert "변경: 20" in line and "CPA-" in line
 
 
+def test_model_facing_text_has_no_issue_ids():
+    """CPA-111: the model cannot use issue numbers; AGENTS.md (memory) and SKILL.md are sent as-is, HTML comments included."""
+    texts = {f"prompts.{n}": v for n, v in vars(prompts).items() if n.isupper() and isinstance(v, str)}
+    for f in [WORKSPACE / "AGENTS.md", *sorted((WORKSPACE / "skills").glob("*/SKILL.md"))]:
+        texts[str(f.relative_to(WORKSPACE))] = f.read_text(encoding="utf-8")
+    hits = {k: re.findall(r"CPA-\d+|변경:", v) for k, v in texts.items()}
+    assert {k: v for k, v in hits.items() if v} == {}
+
+
 def test_cpa95_mail_reply_instructions():
-    # CPA-95: 시간 변경 메일은 회신 초안, 수락 회신에는 새 일시만, 공고 요건이 비어도 회신은 NEED_INFO 아님
+    # 시간 변경 메일은 회신 초안, 수락 회신에는 새 일시만, 공고 요건이 비어도 회신은 NEED_INFO 아님
     agents_md = (WORKSPACE / "AGENTS.md").read_text(encoding="utf-8")
     assert "시간이 바뀐 메일의 초안 종류는 전형 메일 회신" in agents_md
     assert "새 일시만 쓴다" in prompts.WRITER_PROMPT

@@ -11,8 +11,9 @@
 - DEFER 는 옮기지 않고 해시도 남기지 않는다. revisit_at 이 되면 다시 판단한다(CPA-62 결정 12/16):
   중복 검사에 걸리지 않고, 판단 로그에 같은 event 의 새 줄이 생기며, 재검토는 MAX_REVISITS 번까지.
   revisit_at 은 앞 10자(YYYY-MM-DD)만 읽고, 없으면 판단한 날 다음날에 다시 본다 (CPA-72 D-1).
-- 같은 원문 사전 차단 (CPA-72 D-6): 에이전트를 부르기 전에 check_duplicate 가 같은 원문(rule=DUPLICATE)을 찾으면
-  SILENT 로 기록(by=gate)하고 보관한다. 이미 지원한 공고 같은 그 밖의 판단은 에이전트(gatekeeper)가 한다.
+- 사전 차단 (CPA-72 D-6, CPA-84): session.start_event 가 에이전트를 부르기 전에 check_duplicate 로 같은 원문
+  (DUPLICATE)·이미 지원했거나 마감된 공고(CLOSED)를 SILENT(by=gate)로 끝낸다. 재생은 그 결과를 보관만 한다.
+  그 밖의 판단은 에이전트(gatekeeper)가 한다.
 - 실패해도 멈추지 않는다 (CPA-72 D-1): 모델 오류나 Decision 없음은 그 이벤트만 DEFER(INSUFFICIENT_EVIDENCE,
   by=gate, revisit_at=다음날)로 기록하고 inbox 에 남긴다. 다음 이벤트는 계속 처리한다.
 - 재시도 정책 (CPA-58): 일시 오류(429·5xx·연결)는 모델 SDK 가 그 자리에서 재시도한다(max_retries 기본 2).
@@ -34,12 +35,13 @@ from typing import Any, Callable
 
 import yaml
 
-from rules.checks import check_duplicate, find_company, read_event
+from rules.checks import find_company, read_event
 from rules.workspace import body_hash
 from wsformat.schema import Mail
 
 from . import records, session
 from .trace import RunTrace, summarize, write_trace
+from common.console import use_utf8_output
 
 MAX_REVISITS = 2          # DEFER 재검토 상한 (첫 판단 + 2번)
 MAX_ROUNDS = 5            # 한 이벤트에서 승인 대기 → 재개를 반복하는 최대 횟수 (무한 루프 방지)
@@ -180,18 +182,16 @@ def archive_event(event_id: str, *, workspace: Path, decision: dict | None, fact
 # ---------- 이벤트 하나 ----------
 
 def handle_event(event_id: str, today: date | str, *, workspace: Path, decide: Decider = approve_all,
-                 agent_factory: session.AgentFactory = session.default_agent_factory, checkpointer: Any = None) -> dict:
+                 agent_factory: session.AgentFactory = session.default_agent_factory, checkpointer: Any = None,
+                 facts_reader: Any = None) -> dict:
     """이벤트 하나를 끝까지 처리한다: 실행 → (승인 대기면 decide → 재개)* → 정리.
 
     돌려주는 값: session 결과(status=done, decision, history) + archived(옮긴 경로, DEFER 면 None).
     끝나면(실패 포함) 승인 대기가 아닌 체크포인트 thread를 지운다 (CPA-91, record_trace 뒤).
     """
     ws = Path(workspace)
-    dup = _duplicate(event_id, ws)
-    if dup is not None:
-        return dup   # 에이전트를 부르지 않아 체크포인트가 생기지 않음
     try:
-        return _run(event_id, today, ws, decide, agent_factory, checkpointer)
+        return _run(event_id, today, ws, decide, agent_factory, checkpointer, facts_reader)
     finally:
         prune(ws, checkpointer)
 
@@ -205,10 +205,10 @@ def prune(ws: Path, checkpointer: Any) -> None:
 
 
 def _run(event_id: str, today: date | str, ws: Path, decide: Decider, agent_factory: session.AgentFactory,
-         checkpointer: Any) -> dict:
+         checkpointer: Any, facts_reader: Any = None) -> dict:
     kw = {"workspace": ws, "agent_factory": agent_factory, "checkpointer": checkpointer}
     try:
-        res = session.start_event(event_id, today=today, **kw)
+        res = session.start_event(event_id, today=today, facts_reader=facts_reader, **kw)
         for _ in range(MAX_ROUNDS):
             if res["status"] != "waiting_approval":
                 break
@@ -219,6 +219,17 @@ def _run(event_id: str, today: date | str, ws: Path, decide: Decider, agent_fact
         return _fallback_defer(event_id, today, ws, f"처리 중 오류({type(e).__name__}): {e}"[:300],
                                needs_human=_permanent(e))
     decision = res.get("decision") or {}
+    if res.get("by") == "gate":   # 사전 판정: 메인 에이전트를 부르지 않았다
+        facts = res.get("facts")
+        if facts:   # 2단계(CPA-110): intake 1회 기록과 지원 상태 갱신은 에이전트 경로와 같게
+            write_trace(gate_trace(event_id, facts, decision), ws)
+        updated = (records.update_application(event_id, facts, decision, _date(today), workspace=ws)
+                   if facts else None)
+        res.update(usage=None, updated=updated.relative_to(ws).as_posix() if updated else None,
+                   archived=None if decision.get("decision") == "DEFER" else archive_event(
+                       event_id, workspace=ws, decision=decision, facts=facts,
+                       processed=decision.get("rule") == "DUPLICATE"))
+        return res
     if not decision.get("decision"):
         return _fallback_defer(event_id, today, ws, "에이전트가 판단(Decision)을 내지 않았습니다", res)
     try:
@@ -233,6 +244,19 @@ def _run(event_id: str, today: date | str, ws: Path, decide: Decider, agent_fact
     res["archived"] = (None if decision.get("decision") == "DEFER"
                        else archive_event(event_id, workspace=ws, decision=decision, facts=facts))
     return res
+
+
+def gate_trace(event_id: str, facts: dict, decision: dict) -> RunTrace:
+    """사전 판정으로 끝난 이벤트의 실행 기록: intake 1회와 규칙 결과만 있다 (CPA-110)."""
+    from .build import MEMORY
+    from .trace import HarnessUsage, SubagentCall
+
+    return RunTrace(event_id=event_id, memory=list(MEMORY), plans=[], files_read=[], browsed=[], skills=[], drafts=[],
+                    subagents=[SubagentCall(name="intake", task="사전 판정: 이벤트 사실 정리 (메인 밖, CPA-110)",
+                                            status=facts.get("status"))],
+                    approvals=[], decision=decision, facts=facts,
+                    usage=HarnessUsage(planning_updates=0, files_read=0, browse_calls=0, skills_loaded=0,
+                                       drafts_written=0, subagent_calls=1, approval_requests=0))
 
 
 def _date(today: date | str) -> date:
@@ -253,18 +277,6 @@ def _done(row: dict, status: str = "done", **extra) -> dict:
     return {"status": status, "event": row["event"], "event_id": Path(row["event"]).stem, "thread_id": row["thread_id"],
             "approvals": [], "decision": {k: row.get(k) for k in keys}, "history": [], "usage": None, "updated": None,
             "archived": None, **extra}
-
-
-def _duplicate(event_id: str, ws: Path) -> dict | None:
-    """같은 원문이면 에이전트를 부르지 않고 SILENT·DUPLICATE 로 끝낸다. 재검토 중인 DEFER 는 원문 해시를 남기지 않아 걸리지 않는다."""
-    g = check_duplicate(session.event_rel(event_id), workspace=ws)
-    if not (g.blocked and g.rule == "DUPLICATE"):
-        return None
-    row = _gate_row(event_id, {"_ws": str(ws), "decision": "SILENT", "rule": "DUPLICATE", "reason": g.reason,
-                               "summary": "같은 원문을 이미 처리해 에이전트를 부르지 않음",
-                               "evidence": [{"path": p, "excerpt": g.reason} for p in g.evidence]})
-    decision = _done(row)["decision"]
-    return _done(row, archived=archive_event(event_id, workspace=ws, decision=decision, processed=True))
 
 
 def _fallback_defer(event_id: str, today: date | str, ws: Path, why: str, res: dict | None = None,
@@ -323,6 +335,7 @@ def replay_inbox(workspace: Path, today: date | str, *, decide: Decider = approv
 
 
 def main(argv: list[str] | None = None) -> int:
+    use_utf8_output()   # 한국어 Windows(cp949)에서 출력 때문에 죽지 않게 (CPA-106)
     ap = argparse.ArgumentParser(description="inbox 이벤트 재생 (CPA-8)")
     ap.add_argument("--workspace", default="workspace")
     ap.add_argument("--today", default=date.today().isoformat(),
