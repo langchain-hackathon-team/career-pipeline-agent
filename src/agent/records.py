@@ -145,3 +145,41 @@ def after_decision(event_id: str, facts: dict, decision: dict | None, today: dat
             if job:
                 out.append(job)
     return out
+
+
+# ---------- 지원 기록 (CPA-125) ----------
+
+APPLICATION_HEADER = "# 진행 기록\n\n| 날짜 | 단계 | 내용 |\n| --- | --- | --- |\n"
+
+
+def create_application(slug: str, job_id: str, today: date, note: str, *, workspace: Path) -> Path:
+    """applications/<job-id>.md를 서류 단계·진행 중으로 새로 쓴다. 승인된 지원 제출(executor)과 화면의 "지원 완료로 기록"이 같이 쓴다.
+    같은 공고에 진행 중인 지원이 있으면 ValueError (호출한 쪽이 거부 사유로 바꾼다)."""
+    path = workspace / "companies" / slug / "applications" / f"{job_id}.md"
+    if path.exists():
+        meta, _ = read_frontmatter(path)
+        if Application(**meta).result == "in_progress":
+            raise ValueError(f"이미 지원해 진행 중인 공고입니다: /{path.relative_to(workspace).as_posix()}")
+    app = Application(stage="document", result="in_progress", applied=today, updated=today)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    note = note.replace("|", "/").replace("\n", " ")
+    path.write_text(dump_frontmatter(app.model_dump(mode="json")) + "\n\n" + APPLICATION_HEADER
+                    + f"| {today.isoformat()} | document | {note} |\n", encoding="utf-8")
+    return path
+
+
+def unapplied_jobs(*, workspace: Path) -> list[dict]:
+    """지원 기록이 아직 없는 열린 공고 (화면의 "지원할 공고" 목록). 마감이 이른 순, 상시 채용은 뒤."""
+    out = []
+    for jp in sorted((workspace / "companies").glob("*/jobs/*.md")):
+        slug, job_id = jp.parent.parent.name, jp.stem
+        if (jp.parent.parent / "applications" / f"{job_id}.md").exists():
+            continue
+        try:
+            job = Job(**read_frontmatter(jp)[0])
+        except Exception:  # noqa: BLE001 — 형식이 깨진 공고는 목록에서 뺀다(wsformat.check가 따로 알린다)
+            continue
+        if job.status == "closed":
+            continue
+        out.append({"slug": slug, "job_id": job_id, "title": job.title, "deadline": job.deadline})
+    return sorted(out, key=lambda j: (j["deadline"] is None, j["deadline"] or date.max, j["slug"], j["job_id"]))

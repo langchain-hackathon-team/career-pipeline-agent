@@ -164,6 +164,25 @@ class LocalBackend:
         text = p.read_text(encoding="utf-8")
         return text.split("---\n", 2)[2] if text.startswith("---\n") and text.count("---\n") >= 2 else text
 
+    def unapplied_jobs(self) -> list[dict]:
+        """지원 기록이 아직 없는 열린 공고 (화면의 "지원할 공고", CPA-125)."""
+        from agent import records
+
+        return records.unapplied_jobs(workspace=self.ws)
+
+    def mark_applied(self, slug: str, job_id: str) -> Path:
+        """사용자가 직접 지원한 공고를 기록한다 (CPA-125): applications/<job-id>.md + outbox 에 mark_applied 한 줄.
+        지원 수·페이스·"이미 지원" 판정과, 이후 전형 메일의 단계 갱신이 이 기록을 쓴다."""
+        from agent import executor, records
+
+        if not (self.ws / "companies" / slug / "jobs" / f"{job_id}.md").is_file():
+            raise ValueError(f"공고 파일이 없어요: /companies/{slug}/jobs/{job_id}.md")
+        today = self.today or date.today()
+        path = records.create_application(slug, job_id, today, "지원 완료 (사용자가 직접 지원, 화면에서 기록)", workspace=self.ws)
+        executor._outbox(self.ws, {"action": "mark_applied", "job_path": f"companies/{slug}/jobs/{job_id}.md",
+                                   "date": today.isoformat()})
+        return path
+
     def arrive(self, mail_id: str) -> dict:
         """데모 메일 하나를 inbox 에 넣고(메일 워커 흉내) 에이전트를 돌린다."""
         self.save(mail_id)
