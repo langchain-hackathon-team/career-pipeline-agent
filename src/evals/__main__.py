@@ -11,6 +11,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import dataset, report
+from common.console import use_utf8_output
 
 
 def _commit() -> str:
@@ -19,6 +20,7 @@ def _commit() -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    use_utf8_output()   # 한국어 Windows(cp949)에서 출력 때문에 죽지 않게 (CPA-106)
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--env", help=".env path (API keys are never printed)")
     ap = argparse.ArgumentParser(prog="python -m evals", description="CPA-48 e2e 평가")

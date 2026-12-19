@@ -46,6 +46,7 @@ class DemoBackend:
         self._pending: dict[str, dict] = {}
         self._log: list[dict] = []
         self._outbox: list[dict] = []
+        self._dup: dict[str, str] = {}   # 같은 원문으로 알림 제외한 메일 → 먼저 온 메일
 
     def mails_left(self) -> list[dict]:
         return [m for m in DEMO_MAILS if m["id"] not in self.events]
@@ -61,7 +62,11 @@ class DemoBackend:
 
     def arrive(self, mail_id: str) -> dict:
         m = _MAIL[mail_id]
+        same = next((eid for eid, ev in self.events.items() if ev["body"] == m["body"]), None)
         self.events[mail_id] = {"meta": m["meta"], "body": m["body"]}
+        if same:   # 실제 재생처럼 같은 원문은 에이전트를 부르지 않고 알림 제외 (E07·E13 원문이 같다, CPA-105)
+            self._dup[mail_id] = same
+            return {"status": "done", "event_id": mail_id, "approvals": [], "decision": self._duplicate(mail_id, same)}
         demo = m["demo"]
         if demo.get("approvals"):
             self._pending[mail_id] = {"event_id": mail_id, "event": f"inbox/{mail_id}.md", "approvals": demo["approvals"]}
@@ -92,17 +97,29 @@ class DemoBackend:
         return [r for r in self._log if kind is None or r["kind"] == kind]
 
     def drafts(self, event_id: str) -> dict[str, str]:
+        if event_id in self._dup:
+            return {}
         return dict(_MAIL[event_id]["demo"].get("drafts", {})) if event_id in _MAIL else {}
 
     def outbox(self, event_id: str) -> list[dict]:
         return [o for o in self._outbox if o["event_id"] == event_id]
 
     def run_trace(self, event_id: str) -> str | None:
+        if event_id in self._dup:   # 사전 차단은 에이전트를 부르지 않아 실행 기록이 없다
+            return None
         return _read(DEMO_RUNS / f"{event_id}.md") if event_id in self.events else None
 
     def _head(self, event_id: str, kind: str) -> dict:
         return {"kind": kind, "ts": datetime.now().isoformat(timespec="seconds"), "event": f"inbox/{event_id}.md",
                 "thread_id": f"{event_id}-demo", "trace_id": None}
+
+    def _duplicate(self, event_id: str, same: str) -> dict:
+        dec = {"decision": "SILENT", "rule": "DUPLICATE", "reason": "이미 처리한 메일과 원문이 같아 다시 알리지 않아요.",
+               "summary": "같은 원문을 이미 처리해 에이전트를 부르지 않음",
+               "evidence": [{"path": f"inbox/{same}.md", "excerpt": "이미 처리한 메일과 원문이 같음"}], "draft_paths": [],
+               "revisit_at": None}
+        self._log.append({**self._head(event_id, "decision"), **dec, "by": "gate"})
+        return dec
 
     def _decide(self, event_id: str) -> dict:
         demo = _MAIL[event_id]["demo"]
