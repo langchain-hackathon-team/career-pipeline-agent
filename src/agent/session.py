@@ -195,6 +195,17 @@ def _task_reports(state: dict | None) -> list[dict]:
 CARD_REASONS_MAX = 5
 
 
+def card_slots(state: dict | None) -> dict | None:
+    """승인 대기 카드의 회신 초안에 들어간 대체 일시와 그 회사 slug (안내서 M4: 발송 직전 재검증용).
+    마지막 writer 보고서의 slots, 회사는 intake 보고서의 company_slug. 대체 일시가 없으면 None."""
+    reports = _task_reports(state)
+    slots = next((r["slots"] for r in reversed(reports) if r.get("draft_paths") and r.get("slots")), None)
+    if not slots:
+        return None
+    company = next((r.get("company_slug") or "" for r in reports if "company_slug" in r), "")
+    return {"slots": [{k: s.get(k) for k in ("date", "start", "end")} for s in slots], "company": company}
+
+
 def card_reasons(state: dict | None) -> list[str]:
     """승인 카드의 "이렇게 판단했어요" 줄 (H3, CPA-40 4절: 카드에 근거). 서브에이전트 보고서에 이미 있는 값만 옮긴다(LLM 없음).
     합격 확률·% 표현은 넣지 않는다(CPA-39). 보고서가 없으면 빈 목록."""
@@ -317,6 +328,7 @@ def _step(workspace: Path, agent, cfg: dict, pend: dict, state: dict) -> dict:
         # 승인 카드를 띄우는 시점의 초안 해시. 승인 뒤 초안이 바뀌면 실행을 거부한다 (CPA-30 executor)
         pend["snapshots"] = executor.snapshot(pend["event_id"], approvals, workspace)
         pend["why"] = card_reasons(state)   # 카드의 "이렇게 판단했어요" (H3)
+        pend["slots"] = card_slots(state)   # 발송 직전 대체 일시 재검증 (M4)
         pp.parent.mkdir(parents=True, exist_ok=True)
         pp.write_text(json.dumps(pend, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
         return _result("waiting_approval", pend, state, approvals)
@@ -483,6 +495,7 @@ def _resume(event_id: str, decisions: dict[int, dict], workspace: Path, agent_fa
     # 재개 직전 재검증 + 모의 실행 (CPA-30). 재검증 실패는 reject로 바뀌어 돌아오고, 사람 거절은 my/rejections.md에 기록된다
     human = hitl
     hitl, results = executor.apply(event_id, reqs, hitl, workspace=Path(workspace), snapshots=pend.get("snapshots"),
+                                    slots=pend.get("slots"),
                                     today=date.fromisoformat(pend["today"]) if pend.get("today") else None)
     pend["history"].append([{"name": r["name"], **h, "result": res["status"]} for r, h, res in zip(reqs, hitl, results)])
     _log_approvals(Path(workspace), pend, reqs, human, results)

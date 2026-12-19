@@ -103,11 +103,13 @@ def snapshot(event_id: str, approvals: list[dict], workspace: Path) -> dict[str,
 
 def apply(event_id: str, approvals: list[dict], decisions: list[dict], *, workspace: Path,
           snapshots: dict[str, str] | None = None, today: date | None = None,
-          calendar: Any = FROM_ENV) -> tuple[list[dict], list[dict]]:
+          calendar: Any = FROM_ENV, slots: dict | None = None) -> tuple[list[dict], list[dict]]:
     """사람의 결정(deepagents HITL 형식)을 받아 실행하고, 에이전트에 넘길 결정을 돌려준다.
 
     approvals[i] = {"index", "name", "args"} (session._approvals), decisions[i] = {"type": approve|edit|reject, ...}
     반환: (재개에 쓸 decisions, 결과 목록 [{index, name, status: executed|refused|rejected, detail}])
+    slots: 승인 대기 때 회신 초안에 넣은 대체 일시 {"slots": [{date,start,end}], "company"} (안내서 M4).
+      초안을 고치지 않은 send_reply면 발송 직전에 그사이 바뀐 일정과 다시 대조하고, 겹치면 실행하지 않는다.
     calendar: 구글 캘린더 클라이언트. 기본은 환경 변수로 정하고(꺼져 있으면 None), 테스트는 가짜나 None을 넘긴다.
     구글 일시 오류면 calendar_sync.CalendarUnavailable을 그대로 올린다(재개하지 말고 승인 대기 유지).
     """
@@ -138,6 +140,8 @@ def apply(event_id: str, approvals: list[dict], decisions: list[dict], *, worksp
         args = dict(args or {})
         expected = None if kind == "edit" and args != (req.get("args") or {}) else snapshots.get(str(req["index"]))
         try:
+            if name == "send_reply" and expected is not None:
+                _recheck_slots(ws, slots, today)
             detail = _execute(ws, event_id, name, args, expected, today, cal)
         except (Refused, FormatError, calendar_sync.CalendarRefused) as e:
             msg = f"실행 전 재검증 실패: {e}"
@@ -147,6 +151,22 @@ def apply(event_id: str, approvals: list[dict], decisions: list[dict], *, worksp
         out_decisions.append(d)
         results.append({"index": req["index"], "name": name, "status": "executed", "detail": detail})
     return out_decisions, results
+
+
+def _recheck_slots(ws: Path, slots: dict | None, today: date) -> None:
+    """회신 초안의 대체 일시를 발송 직전에 다시 검증한다 (안내서 M4). 승인을 기다리는 동안 다른 일정이 들어왔으면 Refused."""
+    if not slots or not slots.get("slots"):
+        return
+    from rules import schedule
+
+    try:
+        cand = [schedule.Slot(date.fromisoformat(str(s["date"])), s["start"], s["end"]) for s in slots["slots"]]
+        minutes = schedule._minutes(cand[0].start, cand[0].end)
+    except (KeyError, TypeError, ValueError) as e:
+        raise Refused(f"대체 일시 형식 오류: {e}") from e
+    problems = schedule.validate_slots(cand, minutes, today, slots.get("company") or "", workspace=ws)
+    if problems:
+        raise Refused("대체 일시가 그사이 바뀐 일정과 맞지 않아요. 다시 판단해 주세요: " + "; ".join(problems))
 
 
 def record_rejection(workspace: Path, event_id: str, name: str, args: dict, reason: str, today: date) -> None:
