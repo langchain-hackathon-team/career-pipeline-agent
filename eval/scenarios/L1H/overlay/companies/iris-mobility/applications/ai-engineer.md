@@ -1,0 +1,14 @@
+---
+stage: test
+result: rejected
+applied: '2026-09-27'
+updated: '2026-10-11'
+next_step_at: null
+---
+
+# 진행 기록
+
+| 날짜 | 단계 | 내용 |
+| --- | --- | --- |
+| 2026-09-27 | document | 서류 지원 |
+| 2026-10-11 | test | 불합격 |

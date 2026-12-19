@@ -297,7 +297,17 @@ def _check_prep(ws: Path, item: CalendarItem, old: CalendarItem | None, today: d
         raise Refused("준비 블록 재검증 실패: " + "; ".join(problems))
 
 
+def _one_time(args: dict) -> dict:
+    """마감처럼 시각이 하나뿐인 일정을 start=end 로 제안한 경우 end 를 비운다 (CPA-101).
+    스키마는 end 생략(그 시각 하나짜리 일정)을 허용하지만 end<=start 는 거절한다. 준비 블록은 길이가 있어야 해서 그대로 둔다."""
+    if (args.get("kind") != "prep" and not args.get("end_date") and args.get("start")
+            and args.get("end") == args.get("start")):
+        return {**args, "end": None}
+    return args
+
+
 def _add_calendar_event(ws: Path, event_id: str, args: dict, cal=lambda: None, today: date | None = None) -> str:
+    args = _one_time(args)
     try:
         item = CalendarItem(**{k: args.get(k) for k in ("date", "kind", "company", "title", "start", "end", "end_date")
                                if args.get(k) not in (None, "")})

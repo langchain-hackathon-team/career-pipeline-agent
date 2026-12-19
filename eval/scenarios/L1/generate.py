@@ -2,11 +2,13 @@
 
     python eval/scenarios/L1/generate.py
 
-Rewrites inbox/, overlay/ and expected.json next to this file. L1 measures how the agent's context grows over
+Rewrites inbox/, overlay/ and expected.json next to this file, and the sibling L1H/ (same events, heavy starting
+state: 30 companies, 30 rejections). L1 measures how the agent's context grows over
 time, so steps carry no expected decision: it is excluded from rubric scoring and CPA-39 metrics.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from datetime import date, timedelta
@@ -167,9 +169,94 @@ def overlay(root: Path) -> None:
             encoding="utf-8")
 
 
+# ---------- L1H: same 30 days, but starting from two months of history (CPA-88) ----------
+# L1 piled up only 1 rejection and 10 companies, so it could not show whether those grow the context.
+# L1H keeps L1's events and user replies unchanged and only makes the starting state heavy, so the two
+# runs differ in one variable. Past companies use names that never appear in L1 events and finished
+# applications dated before December, so cooldown, capacity and ongoing-application counts stay as in L1.
+PAST = [  # slug, name, type
+    ("blue-anchor", "블루앵커", "mid"), ("cinder-labs", "신더랩스", "startup"), ("delta-grid", "델타그리드", "mid"),
+    ("ember-soft", "엠버소프트", "startup"), ("fjord-data", "피요르드데이터", "mid"), ("granite-ai", "그래닛AI", "startup"),
+    ("hollow-tech", "할로우테크", "large"), ("iris-mobility", "아이리스모빌리티", "large"), ("jade-cloud", "제이드클라우드", "mid"),
+    ("kestrel-io", "케스트렐", "startup"), ("lumen-works", "루멘웍스", "mid"), ("maple-signal", "메이플시그널", "startup"),
+    ("north-pier", "노스피어", "large"), ("onyx-ml", "오닉스ML", "startup"), ("prism-health", "프리즘헬스", "mid"),
+    ("quill-bank", "퀼뱅크", "large"), ("raven-ops", "레이븐옵스", "startup"), ("sable-games", "세이블게임즈", "mid"),
+    ("tidal-commerce", "타이달커머스", "large"), ("umbra-sec", "엄브라시큐리티", "mid"), ("velvet-media", "벨벳미디어", "startup"),
+    ("willow-edu", "윌로우에듀", "mid"), ("xenon-robotics", "제논로보틱스", "large"), ("yonder-travel", "욘더트래블", "mid"),
+    ("zephyr-logistics", "제퍼로지스틱스", "large"), ("atlas-fintech", "아틀라스핀테크", "mid"), ("birch-retail", "버치리테일", "startup"),
+]
+APPLIED_PAST = 15            # the first 15 were applied to and finished; the other 12 were proposed and rejected
+RESULTS = [("rejected", "document"), ("rejected", "interview1"), ("withdrawn", "document"), ("rejected", "test")]
+REJECT_SUBMIT = [            # reasons for rejected submit_application proposals, specific to one company
+    "{n}은 연봉 범위가 제 기대보다 낮아요", "{n} 직무는 실제로는 데이터 엔지니어에 가까워 보여요",
+    "{n}은 지인 평이 좋지 않아서 지원하지 않을게요", "{n}은 사무실이 너무 멀어요",
+]
+REJECT_CALENDAR = [          # reasons for rejected add_calendar_event proposals
+    "그 시간은 다른 일정이 있어요", "준비 시간은 제가 직접 잡을게요", "{n} 마감 일정은 캘린더에 넣지 않아도 돼요",
+]
+
+
+def past_mail(name: str, slug: str, received: date, outcome: str) -> tuple[str, str]:
+    body = ("아쉽게도 이번 AI Engineer 포지션에서는 함께하지 못하게 되었습니다. 지원해 주셔서 감사합니다."
+            if outcome == "rejected" else "지원 철회 요청이 접수되었습니다. 다음 기회에 다시 뵙기를 바랍니다.")
+    subject = f"[{name}] AI Engineer 전형 결과 안내"
+    raw = f"{subject}\n{body}"
+    h = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    meta = (f"---\nreceived: '{received}'\nsender: recruit@{slug}.example\nsubject: '{subject}'\njob_id: ai-engineer\n"
+            f"source_hash: {h[:12]}\n---\n\n안녕하세요, {name} 채용 담당자입니다.\n\n{body}\n\n{name} 채용팀 드림\n")
+    return f"{received}-{h[:8]}.md", meta
+
+
+def heavy(root: Path) -> None:
+    """Add 27 past companies (30 in all) and 30 rejection rows to an L1 overlay."""
+    for i, (slug, name, typ) in enumerate(PAST):
+        posted = date(2026, 9, 1) + timedelta(days=3 * i)
+        c = root / "companies" / slug
+        (c / "jobs").mkdir(parents=True)
+        (c / "company.md").write_text(f"---\nname: {name}\ntype: {typ}\ncooldown_months: null\n---\n\n# {name}\n\n{name} 회사 정보(가상).\n", encoding="utf-8")
+        (c / "jobs" / "ai-engineer.md").write_text(
+            f"---\ntitle: {name} AI Engineer\nrole: AI Engineer\nposted: '{posted}'\ndeadline: '{posted + timedelta(days=10)}'\n"
+            f"process_weeks: 5\nstatus: closed\nsource: ''\nsource_hash: ''\n---\n\n# {name} AI Engineer\n\nAI Engineer 채용 공고(가상).\n",
+            encoding="utf-8")
+        if i >= APPLIED_PAST:
+            continue
+        result, stage = RESULTS[i % len(RESULTS)]
+        applied, ended = posted + timedelta(days=5), posted + timedelta(days=19)
+        (c / "applications").mkdir()
+        (c / "applications" / "ai-engineer.md").write_text(
+            f"---\nstage: {stage}\nresult: {result}\napplied: '{applied}'\nupdated: '{ended}'\nnext_step_at: null\n---\n\n"
+            f"# 진행 기록\n\n| 날짜 | 단계 | 내용 |\n| --- | --- | --- |\n| {applied} | document | 서류 지원 |\n"
+            f"| {ended} | {stage} | {'불합격' if result == 'rejected' else '지원 철회'} |\n", encoding="utf-8")
+        fname, text = past_mail(name, slug, ended, result)
+        (c / "mail").mkdir()
+        (c / "mail" / fname).write_text(text, encoding="utf-8")
+    rows = []
+    for k in range(30):     # 2026-10-01 .. 11-28, every other day
+        day = date(2026, 10, 1) + timedelta(days=2 * k)
+        eid = f"h-{day:%m%d}a"
+        if k < 12:          # one rejected submission per never-applied company
+            slug, name, _ = PAST[APPLIED_PAST + k]
+            action = "submit_application " + json.dumps(
+                {"draft_dir": f"/drafts/{eid}/", "job_path": f"/companies/{slug}/jobs/ai-engineer.md"}, ensure_ascii=False, sort_keys=True)
+            reason = REJECT_SUBMIT[k % len(REJECT_SUBMIT)].format(n=name)
+        else:               # rejected calendar proposals for companies that were applied to
+            slug, name, _ = PAST[(k - 12) % APPLIED_PAST]
+            action = "add_calendar_event " + json.dumps(
+                {"company": slug, "date": str(day + timedelta(days=4)), "end": "18:00", "kind": "document", "start": "18:00",
+                 "title": f"{name} AI Engineer 서류 접수 마감"}, ensure_ascii=False, sort_keys=True)
+            reason = REJECT_CALENDAR[k % len(REJECT_CALENDAR)].format(n=name)
+        rows.append(f"| {day} | {eid} | {action} | {reason} |\n")
+    my = root / "my"
+    my.mkdir(exist_ok=True)
+    (my / "rejections.md").write_text(
+        (HERE.parent / "_common" / "my" / "rejections.md").read_text(encoding="utf-8").rstrip("\n") + "\n" + "".join(rows),
+        encoding="utf-8")
+
+
 def main() -> None:
-    for sub in ("inbox", "overlay"):
-        shutil.rmtree(HERE / sub, ignore_errors=True)
+    heavy_dir = HERE.parent / "L1H"
+    for sub in (HERE / "inbox", HERE / "overlay", heavy_dir):
+        shutil.rmtree(sub, ignore_errors=True)
     (HERE / "inbox").mkdir()
     overlay(HERE / "overlay")
     steps, seen = [], {}
@@ -197,6 +284,19 @@ def main() -> None:
     }
     (HERE / "expected.json").write_text(json.dumps(expected, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"L1: {len(steps)} events, {sum('user' in s for s in steps)} rejections")
+
+    # L1H = L1 + heavy starting state. The inbox is copied, not shared, so evals.dataset needs no change.
+    shutil.copytree(HERE / "inbox", heavy_dir / "inbox")
+    shutil.copytree(HERE / "overlay", heavy_dir / "overlay")
+    heavy(heavy_dir / "overlay")
+    expected |= {
+        "scenario": "L1H",
+        "title": "30일 장기 운용, 두 달치 이력에서 시작 (문맥 증가 측정, CPA-88)",
+        "state": expected["state"] + f" L1과 이벤트·사용자 응답은 같고, 시작 상태에 지원이 끝난 과거 회사 {len(PAST)}곳"
+                 f"(회사 {len(PAST) + len(APPLIED)}곳)과 거절 기록 30건이 이미 있다. 생성: eval/scenarios/L1/generate.py.",
+    }
+    (heavy_dir / "expected.json").write_text(json.dumps(expected, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"L1H: same events, {len(PAST) + len(APPLIED)} companies, 30 rejections at start")
 
 
 if __name__ == "__main__":

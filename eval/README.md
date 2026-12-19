@@ -582,9 +582,12 @@ python -m evals report runs/eval/<시각>-<pid> --human --env .env   # 사람 �
 `eval/scenarios/L1/`은 2026-12-01~12-30에 이벤트 36건(새 공고, 전형 메일, 중복 메일, 불합격, 면접 일정, 사용자 거절 5회)이 날짜순으로 들어오는 30일 시나리오입니다. 정답 채점이 아니라 **시간이 지날수록 에이전트가 읽는 문맥이 늘어나는지**를 봅니다. 그래서 `expected.json`에 `"kind": "longrun"`을 두고, 기본 실행·LangSmith 데이터셋·루브릭·CPA-39 지표에서 뺍니다.
 
 ```bash
-python eval/scenarios/L1/generate.py                     # 데이터 다시 만들기 (가상 데이터)
+python eval/scenarios/L1/generate.py                     # L1·L1H 데이터 다시 만들기 (가상 데이터)
 python -m evals run L1 -k 1 --no-judge --env .env        # 이름을 줘야만 돌고, 항상 로컬로 실행 (약 30분)
+python -m evals run L1H -k 1 --no-judge --env .env       # 두 달치 이력에서 시작하는 변형
 ```
+
+`eval/scenarios/L1H/`는 L1과 이벤트·사용자 응답이 같고 **시작 상태만 무겁습니다**: 지원이 끝난 과거 회사 27곳(회사 30곳)과 거절 기록 30건(`my/rejections.md` 약 7KB)이 이미 있습니다. L1 기준선은 거절 기록이 1건만 쌓여 이 상태를 재지 못했습니다(CPA-88). 과거 회사는 L1 이벤트에 나오지 않는 이름이고 지원은 11월 이전에 끝났으므로, 재지원 제한·주간 여력·진행 중 지원 수는 L1과 같습니다. 두 결과를 비교하면 쌓인 상태만의 효과가 보입니다.
 
 리포트의 "장기 운용 문맥" 절에 나오는 것:
 - **호출당 최대 입력 토큰**과 그 날짜·에이전트(메인 또는 서브에이전트 이름)

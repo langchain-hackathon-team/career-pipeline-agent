@@ -428,18 +428,26 @@ def test_s3_remaining_period_accepts_weeks_but_not_process_length():
 
 # ---------- long run (CPA-89) ----------
 
-def test_longrun_is_kept_out_of_rubric_runs():
-    assert "L1" not in dataset.scenario_ids() and "L1" in dataset.scenario_ids(longrun=True)
-    assert code_checks.check({"scenario": "L1", "steps": []}, dataset.load("L1"), None) == {}
+@pytest.mark.parametrize("sid", ["L1", "L1H"])
+def test_longrun_is_kept_out_of_rubric_runs(sid):
+    assert sid not in dataset.scenario_ids() and sid in dataset.scenario_ids(longrun=True)
+    assert code_checks.check({"scenario": sid, "steps": []}, dataset.load(sid), None) == {}
 
 
-def test_longrun_dataset_is_valid(tmp_path):
-    ws = dataset.prepare("L1", tmp_path / "ws")
-    days = [s["today"] for s in dataset.load("L1")["steps"]]
+@pytest.mark.parametrize("sid", ["L1", "L1H"])
+def test_longrun_dataset_is_valid(tmp_path, sid):
+    ws = dataset.prepare(sid, tmp_path / "ws")
+    days = [s["today"] for s in dataset.load(sid)["steps"]]
     assert days == sorted(days) and len(set(days)) == 30
-    for step in dataset.load("L1")["steps"]:
-        dataset.deliver("L1", step["event"], ws)
+    for step in dataset.load(sid)["steps"]:
+        dataset.deliver(sid, step["event"], ws)
     assert check(ws) == []
+
+
+def test_l1h_differs_from_l1_only_in_starting_state():
+    assert dataset.load("L1H")["steps"] == dataset.load("L1")["steps"]
+    rows = (dataset.SCENARIOS / "L1H" / "overlay" / "my" / "rejections.md").read_text(encoding="utf-8").count("\n| 2026-")
+    assert rows == 30 and len(list((dataset.SCENARIOS / "L1H" / "overlay" / "companies").iterdir())) == 30
 
 
 def test_recorder_keeps_input_tokens_per_call_and_agent():

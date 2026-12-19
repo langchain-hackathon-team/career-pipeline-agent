@@ -14,7 +14,7 @@ status: approved
   1. gate가 PR #15의 규칙 함수와 맞게 동작한다 (아래 ①~④)
   2. CPA-39·40(docs/shared)이 요구하는 값을 서브에이전트 Report와 workspace 파일에 담을 수 있다
   3. 기존 테스트 123개 통과 + 새 테스트, `python -m wsformat.check` 통과
-- 기준 문서: `docs/shared/CPA-40-가드레일-정책-기준표.md`(판정표 1~15행, 코드/에이전트 경계 7절), `docs/shared/CPA-39-제품목표-성공지표.md`(핵심 데모, 계획 오류)
+- 기준 문서: `docs/shared/CPA-40-가드레일-정책-기준표.md`(판정표 1~15행, 코드/에이전트 경계 7절), `docs/shared/CPA-39-제품목표-성공-오류-지표.md`(핵심 데모, 계획 오류)
 - Baseline(main 2bac23d에서 직접 실행해 확인):
   - 진행 중 전형 메일에 job_id가 붙으면 gate가 전형 기간 검사를 돌려 `CLOSED`(서류 마감 지남) → 메인이 SILENT. 면접 메일을 놓침(CPA-39 "놓침", 심각도 높음)
   - `check_capacity`에 이벤트 경로를 안 넘겨 진행 중 전형 메일도 여력 초과면 막힘

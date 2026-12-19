@@ -19,3 +19,7 @@ runs/
 
 # Gmail에서 가져온 실제 메일 (CPA-63). 가린 본문이라도 레포에 올리지 않는다
 workspace/inbox/gm-*.md
+
+# 스킬 설치 도구(skills CLI)로 받은 외부 스킬. 직접 만든 스킬(plan-gate·prompt-change)만 저장소에 둔다
+.claude/skills/langchain-*/
+skills-lock.json
