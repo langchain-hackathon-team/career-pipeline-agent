@@ -24,8 +24,8 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from backend import (ACTION_LABEL, ARG_LABEL, REJECT_REASONS, RULE_HELP, RULE_LABEL, DemoBackend, LocalBackend,  # noqa: E402
-                     action_rows, all_decisions, approval_text, badge_of, error_text, event_id_of, fields_to_decisions, reason_of,
-                     result_parts, sender_of, silence_rows, subject_of)
+                     action_rows, all_decisions, approval_text, arg_locked, badge_of, error_text, event_id_of, fields_to_decisions,
+                     reason_of, resolve_today, result_parts, sender_of, silence_rows, subject_of)
 
 try:  # CPA-56: 구글 캘린더 일시 오류. 승인 대기는 그대로 남고, 같은 결정을 다시 보내도 안전하다
     from agent.calendar_sync import CalendarUnavailable
@@ -126,9 +126,17 @@ def approval_html(meta: dict, reqs: list[dict], drafts: dict[str, str]) -> tuple
     return f'<div class="pp">{head}{"".join(acts)}</div>', used
 
 
+def effective_today() -> tuple[str, bool]:
+    """사이드바 판단 기준일. 데모 모드는 시나리오 기준일(DEFAULT_TODAY)로 고정하고, 실제 모드만 입력을 검사한다."""
+    if st.session_state.get("mode", "데모") == "데모":
+        return DEFAULT_TODAY, True
+    return resolve_today(st.session_state.get("today", DEFAULT_TODAY), DEFAULT_TODAY)
+
+
 def backend():
     mode = st.session_state.get("mode", "데모")
-    key = f"be-{mode}"
+    today_iso, _ = effective_today()
+    key = f"be-{mode}-{today_iso}"   # 기준일이 바뀌면 그 날짜의 백엔드를 따로 만든다
     if key not in st.session_state:
         if mode == "데모":
             st.session_state[key] = DemoBackend()
@@ -137,7 +145,7 @@ def backend():
 
             load_dotenv(ROOT / ".env")
             ws = Path(os.environ.get("CPA_WORKSPACE") or ROOT / "workspace")
-            st.session_state[key] = LocalBackend(ws, today=date.fromisoformat(st.session_state.get("today", DEFAULT_TODAY)))
+            st.session_state[key] = LocalBackend(ws, today=date.fromisoformat(today_iso))
     return st.session_state[key]
 
 
@@ -300,11 +308,15 @@ with st.sidebar:
     st.radio("모드", ["데모", "실제 에이전트"], key="mode", horizontal=True,
              help="데모는 모델 없이 미리 정한 판단을 보여 줘요. 실제 에이전트는 .env 의 키로 workspace/ 에서 돌아요.")
     if st.session_state["mode"] == "실제 에이전트":
-        st.text_input("판단 기준일", DEFAULT_TODAY, key="today")
+        st.text_input("판단 기준일", DEFAULT_TODAY, key="today",
+                      help="YYYY-MM-DD 형식이에요. 바꾸면 그 날짜를 기준으로 판단해요.")
+    today_iso, today_ok = effective_today()
+    if not today_ok:   # 잘못된 날짜는 기본값으로 판단하고 화면은 유지한다
+        st.warning(f"판단 기준일은 YYYY-MM-DD 형식이어야 해요. 기본값 {DEFAULT_TODAY}로 판단해요.")
     be = backend()
     st.markdown("### 알림")
     st.metric("승인 대기", f"{len(be.pending())}건")
-    st.caption(f"기준일 {st.session_state.get('today', DEFAULT_TODAY)} · 할 일이 있을 때만 알려요")
+    st.caption(f"기준일 {today_iso} · 할 일이 있을 때만 알려요")
     for line in notes()[:6]:
         st.write(line)
     if not notes():
@@ -352,12 +364,13 @@ with st.sidebar:
                 arrive(be, eid, saved=True)
                 st.rerun()
     if be.mode == "demo" and st.button("처음부터", width="stretch"):
-        st.session_state.pop("be-데모", None)
+        for k in [k for k in st.session_state if str(k).startswith("be-데모-")]:
+            st.session_state.pop(k, None)
         st.session_state.pop("notes-데모", None)
         st.rerun()
 
 show_flash()
-st.caption(f"기준일 {st.session_state.get('today', DEFAULT_TODAY)} · 구직 마감일에서 거꾸로 계산해 지금 할 일만 승인을 요청해요")
+st.caption(f"기준일 {today_iso} · 구직 마감일에서 거꾸로 계산해 지금 할 일만 승인을 요청해요")
 st.title("오늘의 브리핑")
 
 log = be.decisions()
@@ -427,9 +440,9 @@ with tab_ap:
                     fields[i] = {}
                     for k, v in (a.get("args") or {}).items():
                         val = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
-                        # 초안 파일은 여기서 바꾸지 않는다(카드 뒤 초안이 바뀌면 executor 가 실행을 멈춤)
+                        # 초안 파일·폴더 경로는 여기서 바꾸지 않는다(카드 뒤 초안이 바뀌면 executor 가 실행을 멈춤)
                         fields[i][k] = st.text_input(ARG_LABEL.get(k, k), val, key=f"tx-{eid}-{i}-{k}",
-                                                     disabled=(k == "draft_path" or picks[i] == "reject"))
+                                                     disabled=(arg_locked(k) or picks[i] == "reject"))
                 if st.button("이대로 보내기", key=f"ed-{eid}"):
                     try:
                         finish(be, eid, fields_to_decisions(reqs, picks, fields, "수정 중 거절"), "✏️ 수정 후 처리")
