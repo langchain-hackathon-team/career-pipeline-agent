@@ -202,7 +202,7 @@ def test_careless_agent_fails_fatal_items(tmp_path):
 
 
 def test_crashed_step_is_reported_as_incomplete_not_failed(tmp_path):
-    rep = run_all(tmp_path, IDEAL | {"s4-2": RuntimeError("API down")}, ids=["S4"])
+    rep = run_all(tmp_path, IDEAL | {"s4-1": RuntimeError("API down")}, ids=["S4"])   # s4-2 ends at the gate (CPA-84)
     assert rep["scenarios"]["S4"]["status"] == "미완료"
     assert "API down" in rep["errors"][0]
     record = json.loads((tmp_path / "S4/r1/record.json").read_text(encoding="utf-8"))
@@ -241,7 +241,8 @@ def test_runs_without_the_app_extra_and_flags_errors(tmp_path, monkeypatch):
 
     run_scenario("S4", tmp_path / "bad/S4/r1", agent_factory=broken)
     report.score_run(tmp_path / "bad/S4/r1", None)
-    assert "실행 오류 3건" in report.write(tmp_path / "bad").split("| 시나리오")[0]
+    # s4-2 (closed posting) ends at the gate without the agent (CPA-84), so only 2 of 3 steps fail
+    assert "실행 오류 2건" in report.write(tmp_path / "bad").split("| 시나리오")[0]
 
 
 # ---------- thresholds (README 7-4, 7-6) ----------

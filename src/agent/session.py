@@ -329,19 +329,25 @@ def _rejections_note(rel: str, workspace: Path) -> str:
     return prompts.EVENT_REJECTIONS.format(rows="\n".join(rows)) if rows else prompts.EVENT_REJECTIONS_NONE
 
 
+PREGATE_SUMMARY = {"DUPLICATE": "같은 원문을 이미 처리해 에이전트를 부르지 않음",
+                   "CLOSED": "이미 지원했거나 마감된 공고라 에이전트를 부르지 않음"}
+
+
 def _duplicate_gate(event_id: str, rel: str, workspace: Path) -> dict | None:
-    """같은 원문을 이미 처리했으면(check_duplicate, rule=DUPLICATE) 에이전트를 부르지 않고 SILENT 로 끝낸다(by=gate).
-    재생(replay._duplicate)과 같은 판정. 화면은 이벤트를 inbox 에 두고 타임라인에 보여 준다."""
+    """원문만으로 판정되는 차단(check_duplicate 의 DUPLICATE·CLOSED)이면 에이전트를 부르지 않고 SILENT 로 끝낸다(by=gate).
+    재생과 화면이 함께 쓰는 유일한 사전 차단(CPA-84). 재생은 by=gate 결과를 받아 보관만 하고, 화면은 inbox 에 두고 보여 준다.
+    CLOSED 는 에이전트 경로처럼 원문 해시를 남긴다. DUPLICATE 는 이미 남아 있다."""
     g = check_duplicate(rel, workspace=workspace)
-    if not (g.blocked and g.rule == "DUPLICATE"):
+    if not (g.blocked and g.rule in PREGATE_SUMMARY):
         return None
     pend = {"event": rel, "event_id": event_id, "thread_id": f"{event_id}-gate-{uuid.uuid4().hex[:8]}",
             "history": [], "trace_id": None}
-    decision = {"decision": "SILENT", "rule": "DUPLICATE", "reason": g.reason,
-                "summary": "같은 원문을 이미 처리해 에이전트를 부르지 않음",
+    decision = {"decision": "SILENT", "rule": g.rule, "reason": g.reason, "summary": PREGATE_SUMMARY[g.rule],
                 "evidence": [{"path": p, "excerpt": g.reason} for p in g.evidence.split(", ") if p]}
     _log_decision(workspace, pend, decision, by="gate")
-    return {**_result("done", pend, None, []), "decision": decision}
+    if g.rule != "DUPLICATE":
+        _mark_seen(workspace, rel, decision)
+    return {**_result("done", pend, None, []), "decision": decision, "by": "gate"}
 
 
 def _to_hitl(d: dict, req: dict) -> dict:

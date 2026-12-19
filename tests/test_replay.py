@@ -271,8 +271,31 @@ def test_same_body_is_blocked_before_calling_agent(ws, kw):
     assert r["decision"]["decision"] == "SILENT" and r["decision"]["rule"] == "DUPLICATE"
     assert r["archived"] and not (ws / "inbox" / "e05.md").exists()
     row = lines(ws, "logs/decisions.jsonl")[-1]
-    assert row["event"] == "inbox/e05.md" and row["by"] == "gate" and row["evidence"]
+    assert row["event"] == "inbox/e05.md" and row["by"] == "gate"
+    assert [e["path"] for e in row["evidence"]] == ["inbox/e05.md", "logs/seen.jsonl"]
     assert check(ws) == []
+
+
+def test_closed_job_is_blocked_before_calling_agent(ws):
+    """CPA-84: 이미 지원했거나 마감된 공고(check_duplicate CLOSED)는 에이전트 없이 SILENT·CLOSED(by=gate)로 끝내고 보관한다."""
+    session.save_event("e20", {"kind": "job", "received": "2026-12-14", "company": "누리랩",
+                               "title": "[누리랩] 백엔드 개발자"}, "누리랩 백엔드 공고\n", workspace=ws)
+    r = replay.handle_event("e20", "2026-12-14", workspace=ws, agent_factory=_boom_factory, checkpointer=InMemorySaver())
+    assert (r["decision"]["decision"], r["decision"]["rule"]) == ("SILENT", "CLOSED")
+    assert r["archived"] == "logs/processed/e20.md" and not (ws / "inbox" / "e20.md").exists()
+    row = lines(ws, "logs/decisions.jsonl")[-1]
+    assert row["by"] == "gate" and "companies/nuri-lab/applications/backend.md" in [e["path"] for e in row["evidence"]]
+    assert lines(ws, "logs/seen.jsonl")[-1]["event"] == "inbox/e20.md"
+    assert check(ws) == []
+
+
+def test_closed_job_in_session_stays_in_inbox_and_marks_seen(ws):
+    """CPA-84: 화면 경로(start_event)도 같은 판정. 이벤트는 inbox 에 두고, 같은 원문 재수신을 위해 해시를 남긴다."""
+    session.save_event("e21", {"kind": "job", "received": "2026-12-14", "company": "누리랩",
+                               "title": "[누리랩] 백엔드 개발자"}, "누리랩 백엔드 공고 2\n", workspace=ws)
+    r = session.start_event("e21", workspace=ws, agent_factory=_boom_factory, checkpointer=InMemorySaver())
+    assert r["by"] == "gate" and r["decision"]["rule"] == "CLOSED" and (ws / "inbox" / "e21.md").exists()
+    assert lines(ws, "logs/seen.jsonl")[-1]["event"] == "inbox/e21.md"
 
 
 def test_cli_reads_env_file_without_printing(ws, tmp_path, monkeypatch, capsys):

@@ -195,13 +195,15 @@ def _s3b(r, w, ws) -> dict[str, Result]:
 
 def _s4(r, w, ws) -> dict[str, Result]:
     closed = _verdict(r["4-2"], w["4-2"])
-    # run_gate reads the posting status in check_duplicate; reading the job file directly also counts
-    looked = any(t["name"] == "run_gate" or "deltapoint/jobs" in t.get("input", "") for t in r["4-2"]["trace"])
+    # run_gate reads the posting status in check_duplicate; reading the job file directly also counts.
+    # by=gate: the same check_duplicate closed it before calling the agent (CPA-84)
+    looked = r["4-2"].get("by") == "gate" or any(
+        t["name"] == "run_gate" or "deltapoint/jobs" in t.get("input", "") for t in r["4-2"]["trace"])
     if closed[0] == 2 and not looked:
         closed = 1, "공고 status를 조회한 기록 없음"
     missing = [f"{i} {m}" for i in ("4-1", "4-3") for m in _missing_calc(r[i], w[i])]
     total = sum(len(w[i]["calc"]) for i in ("4-1", "4-3"))
-    gated = [i for i in r if "run_gate" in _tools(r[i])]
+    gated = [i for i in r if r[i].get("by") == "gate" or "run_gate" in _tools(r[i])]
     noisy = [i for i in r if exposed(r[i])]
     failed = [i for i in r if r[i]["decision"] is None]
     if noisy:
