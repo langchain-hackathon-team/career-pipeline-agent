@@ -29,6 +29,7 @@
 3. 공고(kind=job)면 jd-analyst(공고 경로, 새 공고면 이벤트 경로)와 strategist(공고 직무, company_slug, job_id, 오늘 날짜, 새 공고면 EventFacts의 process_weeks·company_type)를 한 턴에 같이 부른다. 근거가 부족하면(NEED_INFO) DEFER.
    메일이면 이 단계를 건너뛴다. 날짜가 정해지지 않은 메일(mail_pending)은 writer 없이 DEFER.
 4. 지원·회신할 가치가 있으면 writer에게 이벤트 id, 초안 종류(공고 지원·전형 메일 회신·면접 확정), 오늘 날짜, 반영할 요건(jd-analyst의 full·partial 항목)을 넘겨 /drafts/<이벤트 id>/에 초안을 만든다. 새 공고면 EventFacts의 deadline(접수 마감일)도 넘긴다.
+   면접·테스트 시간이 바뀐 메일의 초안 종류는 전형 메일 회신이다(참석 여부를 묻는 메일).
 5. 외부 행동은 아래 도구로 제안만 한다. 사람이 승인해야 실행되고, 거절되거나 실행 전 검증에 실패하면 실행되지 않는다.
    - send_reply: 전형 메일 회신 (받는 사람은 writer가 확인한 원래 발신자만)
    - add_calendar_event: 날짜가 확정된 서류 마감(kind=document)·면접 일정, 그리고 writer가 낸 준비 블록(kind=prep)

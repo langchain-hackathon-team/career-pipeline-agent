@@ -51,6 +51,33 @@ def _is_job_event(event_path: str, workspace=None) -> bool:
     return ev.kind == "job"
 
 
+def _resolve_company(event_path: str, company_slug: str, workspace=None) -> tuple[str, str]:
+    """쿨타임·전형 기간 검사에 쓸 회사 slug를 코드가 정한다 (CPA-108, 점검 M-4 쿨타임 우회). (slug, 기록할 사유).
+
+    intake(LLM)가 준 slug가 비거나 틀려도 쿨타임 검사를 건너뛰지 않도록, 이벤트 frontmatter의 회사 이름을 먼저 본다.
+    - 이벤트 회사 이름으로 회사 폴더를 찾으면 그 slug. intake slug와 다르면 사유에 불일치를 남긴다
+    - 못 찾으면 intake slug로 찾은 회사 폴더
+    - 둘 다 없으면 "" (처음 보는 회사는 지금처럼 통과)
+    """
+    name = ""
+    try:
+        ev, _, _ = checks.read_event(event_path, workspace) if event_path else (None, "", "")
+        name = (ev.company if ev else "") or ""
+    except (ValueError, FileNotFoundError, OSError, TypeError, KeyError):
+        pass
+    by_event = checks.find_company(name, workspace) if name.strip() else None
+    by_slug = checks.find_company(company_slug, workspace) if (company_slug or "").strip() else None
+    if by_event is not None:
+        if company_slug and (by_slug is None or by_slug.slug != by_event.slug):
+            return by_event.slug, f"slug 불일치: intake {company_slug} → 이벤트 회사 {by_event.slug}"
+        return by_event.slug, ""
+    if by_slug is not None:
+        return by_slug.slug, ""
+    if name.strip():
+        return "", f"처음 보는 회사: {name}"
+    return "", f"회사 폴더 없음: {company_slug}" if company_slug else "회사 이름 없음"
+
+
 def _timeline_step(event_path, company_slug, job_id, today, deadline, process_weeks, company_type, workspace=None):
     """전형 기간 검사 인자. 기존 공고는 '<slug>/<job-id>', 새 공고는 EventFacts 값으로 판단한다."""
     if job_id:
@@ -85,25 +112,27 @@ def gate(event_path: str, company_slug: str, job_id: str, today: str, *,
     - 진행 중 전형 회사의 메일은 새 지원 판단이 아니므로 쿨타임·전형 기간을 건너뛴다(면접 메일을 마감 지남으로 침묵하지 않게).
     - 새 공고(job_id 없음)는 deadline·process_weeks·company_type으로 전형 기간을 본다.
     - 입력이 비어 실행할 수 없는 규칙은 skipped에 남긴다.
+    - 쿨타임·전형 기간 검사의 회사는 코드가 이벤트 회사 이름으로 다시 정한다(CPA-108). intake slug와 다르면 skipped에 남긴다.
     - 규칙의 입력 오류와 미구현(NotImplementedError)은 NEED_INFO로 돌려 메인이 DEFER하게 한다.
     """
     ongoing = _ongoing_mail(event_path, workspace)
     is_job = bool(event_path) and _is_job_event(event_path, workspace)
+    slug, slug_note = _resolve_company(event_path, company_slug, workspace)
     t_args, t_kwargs, t_ready, t_why = _timeline_step(
-        event_path, company_slug, job_id, today, deadline, process_weeks, company_type, workspace)
+        event_path, slug, job_id, today, deadline, process_weeks, company_type, workspace)
     steps = [
         ("check_duplicate", (event_path,), {}, bool(event_path), "이벤트 경로 없음"),
         ("check_rejected", (event_path,), {}, is_job, "공고가 아닌 이벤트(메일의 거절 기록은 검사하지 않음)" if event_path else "이벤트 경로 없음"),
-        ("check_cooldown", (company_slug, today), _cooldown_kwargs(t_args, t_kwargs, t_ready),
-         bool(company_slug) and not ongoing,
-         "진행 중 전형 메일" if ongoing else "회사 폴더를 찾지 못함"),
+        ("check_cooldown", (slug, today), _cooldown_kwargs(t_args, t_kwargs, t_ready),
+         bool(slug) and not ongoing,
+         "진행 중 전형 메일" if ongoing else slug_note),
         ("check_timeline", t_args, t_kwargs, t_ready and not ongoing, "진행 중 전형 메일" if ongoing else t_why),
         ("check_prep", (event_path, today), {}, is_job and not ongoing,
          "진행 중 전형 메일" if ongoing else "공고가 아닌 이벤트"),
         ("check_capacity", (today, event_path or None), {}, True, ""),
     ]
     results: list[GateResult] = []
-    skipped: list[str] = []
+    skipped: list[str] = [f"company_slug: {slug_note}"] if slug and slug_note else []
     for name, args, kwargs, ready, why in steps:
         if not ready:
             skipped.append(f"{name}: {why}")

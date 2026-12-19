@@ -344,3 +344,112 @@ def test_error_text_hides_traceback_and_explains():
     assert "잠시 뒤" in B.error_text(RuntimeError("Error code: 529 overloaded"))
     other = B.error_text(KeyError("x"))
     assert other.startswith("판단 중 오류가 났어요(KeyError)") and "다시 판단" in other
+
+
+# ---------- QA 개선: 판단 기준일·사용 한도 안내·submit_application 잠금 ----------
+
+def test_resolve_today_valid_or_default():
+    assert B.resolve_today("2026-12-15", "2026-12-14") == ("2026-12-15", True)
+    assert B.resolve_today(" 2026-12-16 ", "2026-12-14") == ("2026-12-16", True)
+    for bad in ("", "   ", None, "2026-13-01", "2026/12/15", "오늘"):
+        assert B.resolve_today(bad, "2026-12-14") == ("2026-12-14", False)
+
+
+def test_error_text_explains_api_usage_limit_and_credit_balance():
+    class BadRequestError(Exception):
+        pass
+
+    credit = BadRequestError("Error code: 400 - {'type': 'error', 'error': {'type': 'invalid_request_error', "
+                             "'message': 'Your credit balance is too low to access the Anthropic API.'}}")
+    out = B.error_text(credit)
+    assert "크레딧" in out and "데모" in out and "다시 판단" in out
+    assert "BadRequestError" not in out and "invalid_request_error" not in out and "credit balance" not in out
+    usage = B.error_text(RuntimeError("Error code: 400 - workspace API usage limit reached"))
+    assert "사용 한도" in usage and "usage limit" not in usage
+    invalid = B.error_text(RuntimeError("Error code: 400 - {'error': {'type': 'invalid_request_error', 'message': 'bad'}}"))
+    assert "사용 한도" in invalid
+    assert B.error_text(KeyError("x")).startswith("판단 중 오류가 났어요(KeyError)")   # 일반 오류는 그대로
+
+
+def test_submit_application_korean_labels_and_locked_args():
+    assert B.ARG_LABEL["job_path"] == "공고" and B.ARG_LABEL["draft_dir"] == "제출 파일"
+    assert B.arg_locked("draft_path") and B.arg_locked("draft_dir")
+    assert not B.arg_locked("job_path") and not B.arg_locked("to")
+
+
+def test_streamlit_today_switches_backend_and_invalid_date_falls_back(tmp_path, monkeypatch):
+    """사이드바 판단 기준일을 바꾸면 그 날짜의 백엔드를 따로 쓰고, 틀린 날짜는 ValueError 대신 기본값으로 방어한다."""
+    from datetime import date
+    from streamlit.testing.v1 import AppTest
+
+    ws = tmp_path / "workspace"
+    shutil.copytree(ROOT / "workspace", ws)
+    monkeypatch.setenv("CPA_WORKSPACE", str(ws))
+    at = _entered(AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30))
+    at.session_state["mode"] = "실제 에이전트"
+    at.session_state["today"] = "2026-12-15"
+    at.run()
+    assert not at.exception
+    assert at.session_state["be-실제 에이전트-2026-12-15"].today == date(2026, 12, 15)
+    next(t for t in at.text_input if t.key == "today").set_value("2026-12-16").run()
+    assert not at.exception
+    assert at.session_state["be-실제 에이전트-2026-12-16"].today == date(2026, 12, 16)
+    next(t for t in at.text_input if t.key == "today").set_value("2026-13-40").run()
+    assert not at.exception
+    assert at.session_state["be-실제 에이전트-2026-12-14"].today == date(2026, 12, 14)
+    assert any("YYYY-MM-DD" in w.value for w in at.warning)
+    assert any(c.value.startswith("기준일 2026-12-14") for c in at.caption)
+
+
+def test_streamlit_demo_caption_stays_at_default_today():
+    """데모 모드 캡션은 실제 모드에서 남은 기준일 입력값에 영향을 받지 않고 시나리오 기준일로 고정된다."""
+    from streamlit.testing.v1 import AppTest
+
+    at = _entered(AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30))
+    at.session_state["today"] = "2027-01-05"   # 실제 모드에서 쓰던 값이 남아 있어도
+    at.run()
+    assert not at.exception
+    assert any(c.value.startswith("기준일 2026-12-14") for c in at.caption)
+    assert isinstance(at.session_state["be-데모-2026-12-14"], B.DemoBackend)   # 데모는 기본 기준일 키 하나만 쓴다
+    assert "be-데모-2027-01-05" not in at.session_state
+
+
+def test_streamlit_demo_reset_clears_state_with_date_key():
+    """'처음부터' 버튼이 기준일이 붙은 새 백엔드 키(be-데모-<날짜>)를 지우고 데모를 초기화한다."""
+    from streamlit.testing.v1 import AppTest
+
+    at = _entered(AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30)).run()
+    next(b for b in at.button if b.label == "남은 메일 전부 도착").click().run()
+    assert not at.exception and any("데모 메일을 모두 받았어요" in c.value for c in at.caption)
+    next(b for b in at.button if b.label == "처음부터").click().run()
+    assert not at.exception
+    assert any("승인 대기 (0)" in t.label for t in at.tabs)
+    assert any(s.label == "새로 도착할 메일·공고" for s in at.selectbox)
+    assert at.session_state["be-데모-2026-12-14"].pending() == []
+
+
+def test_streamlit_locks_draft_dir_on_submit_application(tmp_path, monkeypatch):
+    """submit_application 승인 카드의 '수정 후 승인'에서 공고·제출 파일은 한국어 라벨이고 초안 폴더(draft_dir)는 잠긴다."""
+    from streamlit.testing.v1 import AppTest
+    from agent import session
+
+    ws = tmp_path / "workspace"
+    shutil.copytree(ROOT / "workspace", ws)
+    mail = next(m for m in B.DEMO_MAILS if m["id"] == "demo-e01")
+    session.save_event("demo-e01", mail["meta"], mail["body"], workspace=ws)
+    req = {"index": 0, "name": "submit_application", "description": "지원서 제출",
+           "args": {"job_path": "/companies/stella-lab/jobs/backend.md", "draft_dir": "/drafts/demo-e01/"}}
+    pend = {"event": "inbox/demo-e01.md", "event_id": "demo-e01", "thread_id": "demo-e01-test",
+            "approvals": [req], "snapshots": {}}
+    (ws / "logs" / "pending").mkdir(parents=True, exist_ok=True)
+    (ws / "logs" / "pending" / "demo-e01.json").write_text(json.dumps(pend, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setenv("CPA_WORKSPACE", str(ws))
+
+    at = _entered(AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30))
+    at.session_state["mode"] = "실제 에이전트"
+    at.run()
+    assert not at.exception
+    job = next(t for t in at.text_input if t.key == "tx-demo-e01-0-job_path")
+    draft = next(t for t in at.text_input if t.key == "tx-demo-e01-0-draft_dir")
+    assert job.label == "공고" and not job.disabled and job.value == "/companies/stella-lab/jobs/backend.md"
+    assert draft.label == "제출 파일" and draft.disabled and draft.value == "/drafts/demo-e01/"
