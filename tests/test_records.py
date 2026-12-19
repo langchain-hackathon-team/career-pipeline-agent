@@ -166,3 +166,26 @@ def test_replay_updates_application_and_tags_mail_with_job(ws):
     assert read_frontmatter(ws / r["updated"])[0]["stage"] == "interview1"
     assert read_frontmatter(ws / r["archived"])[0]["job_id"] == "server"
     assert check(ws) == []
+
+
+# ---------- 화면(실제 모드)에서도 같은 기록 (안내서 H1) ----------
+
+def test_after_decision_schedule_mail_updates_stage(ws):
+    out = records.after_decision("e07", SCHEDULE, {"decision": "ACT", "rule": "FIT"}, TODAY, workspace=ws)
+    path = ws / "companies" / "core-works" / "applications" / "server.md"
+    assert out == [path] and read_frontmatter(path)[0]["stage"] == "interview1"
+
+
+def test_after_decision_reject_mail_and_defer(ws):
+    out = records.after_decision("e20", {**SCHEDULE, "kind": "mail_reject", "dates": []},
+                                 {"decision": "SILENT", "rule": "FIT"}, TODAY, workspace=ws)
+    assert read_frontmatter(out[0])[0]["result"] == "rejected"
+    assert records.after_decision("e21", SCHEDULE, {"decision": "DEFER"}, TODAY, workspace=ws) == []
+
+
+def test_after_decision_registers_new_job_and_keeps_inbox(ws):
+    session.save_event("e01", job_event(), "# 공고 본문\n", workspace=ws)
+    out = records.after_decision("e01", NEW_JOB, {"decision": "ACT", "rule": "FIT"}, TODAY, workspace=ws)
+    assert out == [ws / "companies" / "co-e01" / "jobs" / "e01.md"]
+    assert (ws / "inbox" / "e01.md").is_file()   # 화면은 inbox 에서 제목을 읽으므로 옮기지 않는다
+    assert check(ws) == []
