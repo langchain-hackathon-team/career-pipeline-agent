@@ -97,6 +97,7 @@ def test_missing_label_and_max_results(ws):
 
 
 def test_off_by_default(monkeypatch, ws):
+    monkeypatch.setattr(G, "missing_google_libs", lambda: [])   # 라이브러리가 있다고 보고 설정만 검사 (CPA-107)
     monkeypatch.delenv("GMAIL_IMPORT", raising=False)
     assert G.from_env() is None
     with pytest.raises(SystemExit, match="꺼져"):
@@ -111,3 +112,19 @@ def test_imported_event_is_picked_up_by_replay(ws):
     from agent import replay
     assert "gm-r1" in replay.pending_events(ws, "2026-12-14")
     assert any(e["event_id"] == "gm-r1" and "error" not in e for e in session.list_events(ws))
+
+
+def test_gmail_on_without_google_libs_exits_with_install_hint(monkeypatch, tmp_path):
+    """CPA-107: GMAIL_IMPORT=on인데 [calendar] 의존성이 없으면 ModuleNotFoundError 대신 설치 안내로 끝난다."""
+    monkeypatch.setenv("GMAIL_IMPORT", "on")
+    monkeypatch.setenv("GMAIL_LABEL", "채용")
+    monkeypatch.setattr(G, "missing_google_libs", lambda: ["google_auth_oauthlib"])
+    with pytest.raises(SystemExit) as e:
+        G.main(["--workspace", str(tmp_path)])
+    assert G.INSTALL_HINT in str(e.value) and "google_auth_oauthlib" in str(e.value)
+
+
+def test_gmail_off_does_not_check_google_libs(monkeypatch):
+    monkeypatch.delenv("GMAIL_IMPORT", raising=False)
+    monkeypatch.setattr(G, "missing_google_libs", lambda: pytest.fail("꺼져 있으면 확인하지 않는다"))
+    assert G.from_env() is None

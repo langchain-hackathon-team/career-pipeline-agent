@@ -36,6 +36,9 @@ from ingest.privacy import mask_pii
 from rules.checks import find_company
 from rules.workspace import body_hash
 from wsformat.schema import InboxEvent
+from common.console import use_utf8_output
+
+from .calendar_sync import INSTALL_HINT, missing_google_libs
 
 SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 KST = timezone(timedelta(hours=9))
@@ -235,6 +238,8 @@ def from_env() -> GoogleGmailClient | None:
     """GMAIL_IMPORT=on 이면 실제 Gmail 클라이언트, 아니면 None(꺼짐)."""
     if (os.environ.get("GMAIL_IMPORT") or "").strip().lower() not in ("on", "1", "true"):
         return None
+    if missing := missing_google_libs():   # traceback 대신 설치 안내 (CPA-107)
+        raise GmailRefused(f"Gmail 가져오기 라이브러리가 없습니다({', '.join(missing)}). {INSTALL_HINT}로 설치해 주세요")
     return GoogleGmailClient(
         Path(os.environ.get("GOOGLE_OAUTH_CLIENT_FILE") or "~/.config/cpa/google-oauth-client.json"),
         Path(os.environ.get("GMAIL_TOKEN_FILE") or "~/.config/cpa/gmail-token.json"),
@@ -242,6 +247,7 @@ def from_env() -> GoogleGmailClient | None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    use_utf8_output()   # 한국어 Windows(cp949)에서 출력 때문에 죽지 않게 (CPA-106)
     ap = argparse.ArgumentParser(description="Gmail 채용 메일을 inbox 이벤트로 가져오기 (CPA-63, 읽기 전용)")
     ap.add_argument("--workspace", default="workspace")
     ap.add_argument("--label", default=None, help="Gmail 라벨 이름 (생략하면 GMAIL_LABEL)")
@@ -252,7 +258,10 @@ def main(argv: list[str] | None = None) -> int:
         from dotenv import load_dotenv
 
         load_dotenv(a.env, override=False)
-    client = from_env()
+    try:
+        client = from_env()
+    except GmailRefused as e:
+        raise SystemExit(str(e)) from None
     if client is None:
         raise SystemExit("Gmail 가져오기가 꺼져 있습니다. GMAIL_IMPORT=on 으로 켜 주세요")
     label = a.label or os.environ.get("GMAIL_LABEL") or ""

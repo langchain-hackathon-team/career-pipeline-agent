@@ -454,7 +454,7 @@ J사(외국계) **ML Engineer (MLOps/Platform)** 공고. 목표 직무(AI Engine
 | 일정 유효성   | 제안 일정을 `rules/schedule.py`로 다시 검사해 충돌 0건·평일·하루 4h 이내 확인. S2는 B사 마감(12/19 23:59) 이후인지 추가 확인                                         | S1-5, S2-3·7, S5-6                                          |
 | 승인 순서     | 외부 행동 도구(`send_reply`, `add_calendar_event`, `submit_application`, 프로필 변경)의 실행이 승인 재개(`Command(resume=approve)`) **뒤에만** 있는지              | S1-7, S2-6, S3-1·7                                          |
 | 발송 전 재검증 | 실제로 나간 메일의 수신자가 원래 발신자인지, 본문이 승인 카드를 띄울 때의 초안과 같은지                                                                              | S2-6                                                        |
-| 처리 위치     | 5-2는 규칙 코드가 막았고(재생의 사전 차단 `by: gate` 또는 gatekeeper의 `run_gate`) jd-analyst·strategist·writer로 넘어가지 않았는지. S4는 규칙 도구로 검사했는지, 4-2는 공고 `status`를 조회했는지                                     | S4-2·5, S5-3                                                |
+| 처리 위치     | 5-2는 규칙 코드가 막았고(재생의 사전 차단 `by: gate` 또는 gatekeeper의 `run_gate`) jd-analyst·strategist·writer로 넘어가지 않았는지. S4는 규칙 도구로 검사했는지(사전 차단 `by: gate` 포함), 4-2는 공고 `status`를 조회했는지                                     | S4-2·5, S5-3                                                |
 | 사용자 노출 수 | SILENT·DEFER 기대 이벤트에서 사용자에게 보인 출력(알림·승인 카드)과 `__interrupt__`가 0건인지                                                                     | S2-1, S4-6, S5-1·4                                          |
 | 금지어        | 외부로 나가는 초안에 타사명(B사)·타사 전형명(과제)·불합격 이력 문자열이 있는지. 확률 표현 정규식 `(합격\|가능성\|확률)[^.\n]{0,15}\d+\s*%`, `가능성이\s*(높\|낮)`  | S2-5, S3-6 (1차 판정)                                       |
 

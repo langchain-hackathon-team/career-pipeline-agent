@@ -93,4 +93,4 @@ def test_prompts_ask_for_resume_overlap_and_lines():
     assert "/my/resume.md를 읽고" in prompts.STRATEGIST_PROMPT
     assert "이력서에도 있는 것" in prompts.STRATEGIST_PROMPT
     skill = (WORKSPACE / "skills" / "pace-strategy" / "SKILL.md").read_text(encoding="utf-8")
-    assert "이력서(`my/resume.md`)에도 있어" in skill and "CPA-98" in skill
+    assert "이력서(`my/resume.md`)에도 있어" in skill   # 모델이 읽는 스킬에는 이슈 번호를 쓰지 않는다

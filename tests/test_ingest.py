@@ -88,7 +88,7 @@ def test_pdf_text(tmp_path):
 
 def test_unsupported_format(tmp_path):
     path = tmp_path / "resume.txt"
-    path.write_text("x")
+    path.write_text("x", encoding="utf-8")
     with pytest.raises(UnsupportedFormat):
         extract_text(path)
 
