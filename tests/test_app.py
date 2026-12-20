@@ -481,7 +481,7 @@ def test_local_backend_updates_application_like_replay(local, monkeypatch):
     from wsformat.load import read_frontmatter
 
     facts = {"status": "OK", "kind": "mail_schedule", "company_slug": "core-works", "job_id": "server",
-             "dates": [{"date": "2026-12-18", "time": "14:00", "meaning": "1차 기술면접", "excerpt": "12월 18일"}],
+             "dates": [{"date": "2026-12-18", "time": "14:00", "meaning": "1차 기술면접", "stage": "interview1", "excerpt": "12월 18일"}],
              "summary": "서류 합격, 1차 면접 12/18"}
 
     class T:
@@ -524,3 +524,46 @@ def test_demo_recipient_error_and_retry_in_ui():
     at.text_input(key=key).set_value(sender)
     at.button(key="ed-demo-e13").click().run()
     assert not at.exception and not at.error and at.tabs[0].label == "승인 대기 (0)"
+
+
+def test_local_mark_applied_creates_application_and_hides_job(local):
+    """화면 "지원 완료로 기록" (CPA-125): 지원 파일을 만들고 outbox 에 남기며, 목록에서 빠진다. 다시 누르면 거부."""
+    from datetime import date
+    from wsformat.load import read_frontmatter
+
+    local.today = date(2026, 12, 14)
+    jobs = local.ws / "companies" / "core-works" / "jobs"
+    (jobs / "data.md").write_text("---\ntitle: 코어웍스 데이터 엔지니어\nrole: 데이터\ndeadline: '2026-12-28'\nstatus: open\n---\n\nJD\n",
+                                  encoding="utf-8")
+    assert {"slug": "core-works", "job_id": "data", "title": "코어웍스 데이터 엔지니어",
+            "deadline": date(2026, 12, 28)} in local.unapplied_jobs()
+    assert not any(j["job_id"] == "server" and j["slug"] == "core-works" for j in local.unapplied_jobs())   # 이미 지원한 공고는 없음
+    path = local.mark_applied("core-works", "data")
+    meta, body = read_frontmatter(path)
+    assert meta["stage"] == "document" and meta["result"] == "in_progress" and "지원 완료" in body
+    assert check(local.ws) == []
+    assert not any(j["job_id"] == "data" for j in local.unapplied_jobs())
+    assert '"action": "mark_applied"' in (local.ws / "outbox" / "actions.jsonl").read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="진행 중"):
+        local.mark_applied("core-works", "data")
+    with pytest.raises(ValueError, match="공고 파일이 없어요"):
+        local.mark_applied("core-works", "nope")
+
+
+def test_streamlit_mark_applied_button(tmp_path, monkeypatch):
+    """실제 모드 사이드바의 "지원 완료로 기록" 버튼 (CPA-125)."""
+    from streamlit.testing.v1 import AppTest
+
+    ws = tmp_path / "workspace"
+    shutil.copytree(ROOT / "workspace", ws)
+    (ws / "companies" / "core-works" / "jobs" / "data.md").write_text(
+        "---\ntitle: 코어웍스 데이터 엔지니어\nrole: 데이터\nstatus: open\n---\n\nJD\n", encoding="utf-8")
+    monkeypatch.setenv("CPA_WORKSPACE", str(ws))
+    at = _entered(AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30))
+    at.session_state["mode"] = "실제 에이전트"
+    at.run()
+    assert not at.exception
+    next(b for b in at.button if b.key == "ap-core-works-data").click().run()
+    assert not at.exception
+    assert (ws / "companies" / "core-works" / "applications" / "data.md").is_file()
+    assert not [b for b in at.button if b.key == "ap-core-works-data"]

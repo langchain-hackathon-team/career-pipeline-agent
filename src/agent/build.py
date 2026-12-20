@@ -31,7 +31,7 @@ from typing import Any
 from deepagents import FilesystemPermission, create_deep_agent
 from deepagents.backends import FilesystemBackend
 from deepagents.middleware.memory import MemoryMiddleware
-from langchain.agents.middleware import TodoListMiddleware
+from langchain.agents.middleware import ModelCallLimitMiddleware, TodoListMiddleware
 from langgraph.checkpoint.memory import MemorySaver
 
 from agent import prompts
@@ -45,6 +45,10 @@ APPROVAL_TOOLS = ("send_reply", "add_calendar_event", "submit_application", "pro
 DEFAULT_MODEL = "anthropic:claude-sonnet-5-5"
 
 MEMORY = ["/AGENTS.md"]
+
+# 실행 예산 (CPA-115): 이벤트 하나(= thread 하나, 재개 포함)에서 메인 모델 호출 상한.
+# 실측(runs/eval 212건) 메인 p95 11 · 최대 13 → 약 2배. 넘으면 예외 → replay 는 DEFER(다음날), 화면은 오류 안내.
+MAIN_MODEL_CALLS = 25
 
 
 def prompt_version() -> str:
@@ -60,7 +64,9 @@ def prompt_version() -> str:
     return h.hexdigest()[:8]
 
 # 규칙은 선언 순서대로 첫 번째로 맞는 것이 이긴다 (subagents/common.py의 DRAFTS_ONLY와 같은 방식)
+# 메인은 이벤트 원문을 읽지 않는다(intake의 EventFacts만 봄, E12). 지시문뿐 아니라 코드로도 막는다 (CPA-115)
 MAIN_PERMISSIONS = [
+    FilesystemPermission(operations=["read"], paths=["/inbox/**"], mode="deny"),
     FilesystemPermission(operations=["write"], paths=["/drafts/**"], mode="allow"),
     FilesystemPermission(operations=["write"], paths=["/**"], mode="deny"),
 ]
@@ -133,6 +139,7 @@ def build_agent(
         from .prompts import PLANNING_PROMPT
 
         middleware.append(TodoListMiddleware(system_prompt=PLANNING_PROMPT))
+    middleware.append(ModelCallLimitMiddleware(thread_limit=MAIN_MODEL_CALLS, exit_behavior="error"))  # CPA-115
     middleware.append(PipelineGuard(workspace))  # CPA-7: 계획(write_todos) 뒤에 순서·거절 가드
     middleware.append(ToolFilter())  # CPA-92
     # CPA-92: same name as the default, so it takes the memory slot in place (keeps the cache breakpoint)

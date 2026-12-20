@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import posixpath
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -694,6 +695,87 @@ class PrefillReads(AgentMiddleware):
     def before_agent(self, state, runtime):
         added = self.prefill(state["messages"])
         return {"messages": added} if added else None
+
+
+# ---------- 읽기 경계 (CPA-115 / CPA-120) ----------
+
+_COMPANY_PATH = re.compile(r"/?companies/([\w.-]+)/")
+SCOPE_OPEN = ("/my/", "/calendar/", "/skills/")        # every event may read these
+SCOPE_LISTING = frozenset({"/", "/companies"})        # folder names only, no hiring details
+
+
+def event_scope(text: str, workspace=None) -> tuple[str | None, set[str]]:
+    """위임 문장에서 (이번 이벤트 id, 읽어도 되는 회사 slug들). 회사는 위임 문장의 /companies/<slug>/ 와 이벤트 원문의 회사."""
+    from rules import workspace as wsf
+    from wsformat.load import read_frontmatter
+
+    event = prefill_event(text, workspace)
+    eid = event.rsplit("/", 1)[1].removesuffix(".md") if event else None
+    slugs = set(_COMPANY_PATH.findall(text))
+    if event:
+        try:
+            meta, _ = read_frontmatter(wsf.resolve(wsf.rel(event), workspace))
+            found = checks.find_company(str(meta.get("company") or ""), workspace)
+        except (OSError, ValueError, TypeError):
+            found = None
+        if found is not None:
+            slugs.add(found.slug)
+    return eid, slugs
+
+
+def in_scope(path: str, eid: str | None, slugs: set[str]) -> bool:
+    p = posixpath.normpath("/" + str(path or "").lstrip("/"))
+    if p in SCOPE_LISTING or any(p.startswith(o) or p + "/" == o for o in SCOPE_OPEN):
+        return True
+    if eid and (p == f"/inbox/{eid}.md" or (p + "/").startswith(f"/drafts/{eid}/")):
+        return True
+    return any((p + "/").startswith(f"/companies/{s}/") for s in slugs)
+
+
+class ScopeGuard(AgentMiddleware):
+    """writer·jd-analyst가 이번 이벤트와 관계없는 파일을 읽지 못하게 한다 (CPA-115, 8.4 "다른 회사의 전형 정보는 노출하지 않음").
+
+    서브에이전트 spec은 이벤트마다가 아니라 한 번 만들어지므로 경로를 고정 규칙(permissions)으로 막을 수 없다.
+    그래서 도구를 부를 때 위임 문장(첫 사람 메시지)에서 이벤트와 회사를 찾아 검사한다. glob·grep은 ToolFilter가 이미 숨긴다.
+    이벤트도 회사도 찾지 못하면 막지 않고 경고만 남긴다(판단이 멈추는 것보다 낫다. 회귀 결과에 그 비율을 적는다).
+    """
+
+    TOOLS = {"read_file": "file_path", "ls": "path"}
+
+    def __init__(self, agent: str, workspace=None):
+        super().__init__()
+        self.agent = agent
+        self.workspace = workspace
+
+    @property
+    def name(self) -> str:
+        return f"ScopeGuard[{self.agent}]"
+
+    def _refusal(self, request):
+        from langchain_core.messages import HumanMessage, ToolMessage
+
+        from agent import prompts
+
+        call = request.tool_call
+        key = self.TOOLS.get(call["name"])
+        if key is None:
+            return None
+        first = next((m for m in (request.state or {}).get("messages", []) if isinstance(m, HumanMessage)), None)
+        eid, slugs = event_scope(first.text if first else "", self.workspace)
+        if eid is None and not slugs:
+            _log.warning("읽기 경계: 이벤트를 찾지 못해 검사하지 않음 (%s)", self.agent)
+            return None
+        path = (call.get("args") or {}).get(key) or "/"
+        if in_scope(path, eid, slugs):
+            return None
+        return ToolMessage(content=prompts.SCOPE_REFUSED.format(path=path), name=call["name"],
+                           tool_call_id=call["id"], status="error")
+
+    def wrap_tool_call(self, request, handler):
+        return self._refusal(request) or handler(request)
+
+    async def awrap_tool_call(self, request, handler):
+        return self._refusal(request) or await handler(request)
 
 
 # ---------- 겹치는 기술 근거 (CPA-98) ----------

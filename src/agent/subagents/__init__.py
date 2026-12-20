@@ -12,6 +12,7 @@ from __future__ import annotations
 from . import gatekeeper, intake, jd_analyst, strategist, writer
 
 MODULES = [intake, gatekeeper, jd_analyst, strategist, writer]
+SUBAGENT_MODEL_CALLS = 12   # per delegation (run). runs/eval: writer max 8, others <= 6 per event
 
 
 def build_subagents(workspace=None) -> list[dict]:
@@ -22,8 +23,14 @@ def build_subagents(workspace=None) -> list[dict]:
     """
     from .tools import make_tools
 
+    from langchain.agents.middleware import ModelCallLimitMiddleware
+
     tools = make_tools(workspace)
-    return [m.spec(workspace, tools) for m in MODULES]
+    specs = [m.spec(workspace, tools) for m in MODULES]
+    for s in specs:   # CPA-115: one delegation may not loop (measured max 8 calls per event, writer)
+        s["middleware"] = [*s.get("middleware", []),
+                           ModelCallLimitMiddleware(run_limit=SUBAGENT_MODEL_CALLS, exit_behavior="error")]
+    return specs
 
 
 SUBAGENTS = build_subagents()

@@ -178,6 +178,8 @@ def record_rejection(workspace: Path, event_id: str, name: str, args: dict, reas
     cell = lambda s: str(s).replace("|", "/").replace("\n", " ").strip()  # noqa: E731
     action = f"{name} {json.dumps(args, ensure_ascii=False, sort_keys=True)}"
     text = p.read_text(encoding="utf-8")
+    if f"| {cell(event_id)} | {cell(action)} |" in text:   # retried resume: same rejection once (CPA-118)
+        return
     if not text.endswith("\n"):
         text += "\n"
     text += f"| {today.isoformat()} | {cell(event_id)} | {cell(action)} | {cell(reason) or '사유 없음'} |\n"
@@ -413,10 +415,9 @@ def _remove_item(ws: Path, old: tuple[Path, CalendarItem], client) -> None:
 
 
 def _outbox_rows(ws: Path) -> list[dict]:
-    p = ws / "outbox" / "actions.jsonl"
-    if not p.is_file():
-        return []
-    return [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines() if line.strip()]
+    from rules.workspace import read_jsonl
+
+    return read_jsonl(OUTBOX, ws)
 
 
 def _submit_application(ws: Path, event_id: str, args: dict, expected: str | None, today: date) -> str:
@@ -433,11 +434,9 @@ def _submit_application(ws: Path, event_id: str, args: dict, expected: str | Non
         if Application(**meta).result == "in_progress":
             raise Refused(f"이미 지원해 진행 중인 공고입니다: /{app_path.relative_to(ws)}")
     rel, digest = _check_draft(ws, event_id, args.get("draft_dir"), expected, is_dir=True)
-    app = Application(stage="document", result="in_progress", applied=today, updated=today)
-    app_path.parent.mkdir(parents=True, exist_ok=True)
-    app_path.write_text(
-        dump_frontmatter(app.model_dump(mode="json")) + "\n\n# 진행 기록\n\n| 날짜 | 단계 | 내용 |\n| --- | --- | --- |\n"
-        f"| {today.isoformat()} | document | 지원서 제출 (승인, 초안 /{rel}) |\n", encoding="utf-8")
+    from .records import create_application   # 지원 파일 쓰기는 화면의 "지원 완료로 기록"과 같은 함수 (CPA-125)
+
+    create_application(slug, job_id, today, f"지원서 제출 (승인, 초안 /{rel})", workspace=ws)
     _outbox(ws, {"event_id": event_id, "action": "submit_application", "job_path": job_rel, "draft_dir": rel, "sha256": digest})
     return f"모의 지원: /{job_rel} (초안 /{rel})"
 

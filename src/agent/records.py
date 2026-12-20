@@ -23,12 +23,6 @@ from wsformat.load import read_frontmatter
 from wsformat.schema import Application, Company, InboxEvent, Job
 
 STAGES = ["document", "test", "interview1", "interview2", "final", "offer"]
-STAGE_WORDS = [  # 날짜의 meaning에 이 말이 있으면 그 단계 (위에서부터 먼저 맞는 것)
-    ("final", ("최종", "임원")),
-    ("interview2", ("2차 면접", "2차면접", "2차")),
-    ("interview1", ("1차 면접", "1차면접", "면접")),
-    ("test", ("과제", "테스트", "코딩", "필기")),
-]
 SLUG_OK = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
 
@@ -52,8 +46,9 @@ def _slug(facts: dict, ev: InboxEvent, event_id: str, workspace: Path) -> tuple[
 
 def register_job(event_id: str, ev: InboxEvent, body: str, source_hash: str, facts: dict,
                  *, workspace: Path) -> Path | None:
-    """새 공고를 jobs/<event-id>.md로 쓴다. 이미 있는 공고(job_id가 있음)면 쓰지 않고 None."""
-    if ev.kind != "job" or facts.get("job_id"):
+    """새 공고를 jobs/<event-id>.md로 쓴다. 이미 있는 공고(job_id가 있음)면 쓰지 않고 None.
+    Gmail로 온 공고(kind: mail)도 intake가 공고(kind=job)라고 정리했으면 등록한다."""
+    if (ev.kind != "job" and facts.get("kind") != "job") or facts.get("job_id"):
         return None
     slug, exists = _slug(facts, ev, event_id, workspace)
     folder = workspace / "companies" / slug
@@ -64,7 +59,7 @@ def register_job(event_id: str, ev: InboxEvent, body: str, source_hash: str, fac
         (folder / "company.md").write_text(
             dump_frontmatter(company.model_dump(mode="json")) + f"\n\n# {company.name}\n", encoding="utf-8")
     job = Job(
-        title=ev.title or facts.get("summary") or event_id,
+        title=ev.title or ev.subject or facts.get("summary") or event_id,
         role=facts.get("role") or "",
         posted=ev.received,
         deadline=_iso(facts.get("deadline")),
@@ -80,12 +75,12 @@ def register_job(event_id: str, ev: InboxEvent, body: str, source_hash: str, fac
 
 
 def _stage_from(facts: dict) -> tuple[str | None, date | None]:
-    """메일에 나온 날짜들 중 가장 이른 전형 일정의 단계와 날짜."""
+    """메일에 나온 날짜들 중 가장 이른 전형 일정의 단계와 날짜.
+    단계는 intake가 원문을 읽고 정한 dates[].stage만 쓴다 (단어 목록으로 추측하지 않음, CPA-124)."""
     best: tuple[str | None, date | None] = (None, None)
     for d in facts.get("dates") or []:
         when = _iso(d.get("date"))
-        meaning = d.get("meaning") or ""
-        stage = next((s for s, words in STAGE_WORDS if any(w in meaning for w in words)), None)
+        stage = d.get("stage") if d.get("stage") in STAGES else None
         if stage and when and (best[1] is None or when < best[1]):
             best = (stage, when)
     return best
@@ -110,17 +105,22 @@ def update_application(event_id: str, facts: dict, decision: dict | None, today:
 
     if kind == "mail_reject":
         app.result, note = "rejected", "불합격 안내"
+    elif kind == "mail_pass" and facts.get("offer") is True:   # intake가 원문으로 판단한 최종 합격 여부
+        app.stage, app.result, note = "offer", "offer", "최종 합격 안내"   # CPA-124: 날짜가 없어도 기록
     else:
         stage, when = _stage_from(facts)
         if stage is None or when is None:
-            return None
-        if STAGES.index(stage) > STAGES.index(app.stage):
-            app.stage = stage
-        if decision.get("rule") == "SCHEDULE_CONFLICT":
-            note = f"{when.isoformat()} 일정 조율 요청"
+            if kind != "mail_pass":
+                return None
+            note = "합격 안내 (다음 일정 미정)"   # CPA-124: 날짜 없는 합격 메일도 진행 기록에 남긴다(단계는 그대로)
         else:
-            app.next_step_at = when
-            note = f"{when.isoformat()} 일정 안내"
+            if STAGES.index(stage) > STAGES.index(app.stage):
+                app.stage = stage
+            if decision.get("rule") == "SCHEDULE_CONFLICT":
+                note = f"{when.isoformat()} 일정 조율 요청"
+            else:
+                app.next_step_at = when
+                note = f"{when.isoformat()} 일정 안내"
     app.updated = today
     summary = (facts.get("summary") or note).replace("|", "/").replace("\n", " ")
     row = f"| {today.isoformat()} | {app.stage} | {summary} ({event_id}) |"
@@ -145,3 +145,41 @@ def after_decision(event_id: str, facts: dict, decision: dict | None, today: dat
             if job:
                 out.append(job)
     return out
+
+
+# ---------- 지원 기록 (CPA-125) ----------
+
+APPLICATION_HEADER = "# 진행 기록\n\n| 날짜 | 단계 | 내용 |\n| --- | --- | --- |\n"
+
+
+def create_application(slug: str, job_id: str, today: date, note: str, *, workspace: Path) -> Path:
+    """applications/<job-id>.md를 서류 단계·진행 중으로 새로 쓴다. 승인된 지원 제출(executor)과 화면의 "지원 완료로 기록"이 같이 쓴다.
+    같은 공고에 진행 중인 지원이 있으면 ValueError (호출한 쪽이 거부 사유로 바꾼다)."""
+    path = workspace / "companies" / slug / "applications" / f"{job_id}.md"
+    if path.exists():
+        meta, _ = read_frontmatter(path)
+        if Application(**meta).result == "in_progress":
+            raise ValueError(f"이미 지원해 진행 중인 공고입니다: /{path.relative_to(workspace).as_posix()}")
+    app = Application(stage="document", result="in_progress", applied=today, updated=today)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    note = note.replace("|", "/").replace("\n", " ")
+    path.write_text(dump_frontmatter(app.model_dump(mode="json")) + "\n\n" + APPLICATION_HEADER
+                    + f"| {today.isoformat()} | document | {note} |\n", encoding="utf-8")
+    return path
+
+
+def unapplied_jobs(*, workspace: Path) -> list[dict]:
+    """지원 기록이 아직 없는 열린 공고 (화면의 "지원할 공고" 목록). 마감이 이른 순, 상시 채용은 뒤."""
+    out = []
+    for jp in sorted((workspace / "companies").glob("*/jobs/*.md")):
+        slug, job_id = jp.parent.parent.name, jp.stem
+        if (jp.parent.parent / "applications" / f"{job_id}.md").exists():
+            continue
+        try:
+            job = Job(**read_frontmatter(jp)[0])
+        except Exception:  # noqa: BLE001 — 형식이 깨진 공고는 목록에서 뺀다(wsformat.check가 따로 알린다)
+            continue
+        if job.status == "closed":
+            continue
+        out.append({"slug": slug, "job_id": job_id, "title": job.title, "deadline": job.deadline})
+    return sorted(out, key=lambda j: (j["deadline"] is None, j["deadline"] or date.max, j["slug"], j["job_id"]))

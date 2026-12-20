@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 프로젝트
 
-2026 LangChain Personal Agent Hackathon 출품작 (제출 마감 2026-12-21 20:00). LangChain Deep Agents 기반 취준 파이프라인 비서: "구직 마감일까지 목표 직무 1곳 합격"에서 역산해 지금 해야 할 지원만 골라 초안과 함께 승인을 요청하고, 나머지에는 침묵한다.
+2026 LangChain Personal Agent Hackathon 출품작 (제출 마감 2026-12-22 20:00, 12/20 공지로 하루 연장). LangChain Deep Agents 기반 취준 파이프라인 비서: "구직 마감일까지 목표 직무 1곳 합격"에서 역산해 지금 해야 할 지원만 골라 초안과 함께 승인을 요청하고, 나머지에는 침묵한다.
 
 ## 명령
 
