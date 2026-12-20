@@ -358,29 +358,6 @@ The order to show in a browser without an API key (demo mode). Run from the repo
 5. **Real agent mode (optional)**: before turning it on, check that your Anthropic workspace still has **API usage limit and credits**. If the limit is exhausted, a notice appears on screen and demo mode remains available. Change the reference date in the sidebar "decision reference date" (default 2026-12-14).
 6. **Reset**: real agent mode and `agent.replay` modify files in `workspace/` (demo mode does not). To restore the initial state: `git restore workspace && git clean -fdx workspace`.
 
-### Tailoring the résumé to a posting
-
-In the demo, choose **Deliver all remaining emails → Received emails → Stellarlab posting → Refine résumé**.
-Pick up to 3 keywords that appear in both the posting and your experience or projects, and a one-line summary with supporting experience is shown.
-Choose a writing style, then for each item keep the original, adopt the suggestion, or edit it yourself.
-
-The demo uses a fictional résumé; real mode uses `workspace/my/resume.md`. Default suggestions come from expression matching and sentence rules without
-extra model calls, so different wording with the same meaning can be missed. Numbers and some units you edit yourself are checked against
-the original in order. Verify roles and facts yourself before downloading.
-
-In real agent mode, "Rewrite this sentence with AI" sends only the selected line, the style and the matching keywords
-to `AGENT_MODEL` (the résumé-conversion model by default). Each press may incur cost.
-AI suggestions stay only in the session and are applied only when you choose "Adopt AI suggestion"; you can also edit by hand.
-Responses whose numbers or some units differ from the original, or that add English technology names, are discarded. Not every fact,
-such as experience or roles written in Korean, can be checked automatically, so verify them yourself. The demo never calls the model.
-
-"Use this style for the next posting" saves only the style name, per mode, to `~/.config/cpa/resume-style-{demo,local}.txt`
-of the account running the app. It persists across sessions and is removed with "Clear saved style". It is meant for a single user:
-users sharing the same OS account on a shared server share this setting, and ephemeral disks may be reset on redeploy.
-
-The review ZIP contains profile-summary.md, resume-rewrite.md and revision-report.md under `drafts/<posting ID>/`.
-Nothing is saved automatically to the original or to a submission folder awaiting approval.
-
 ### Other tools
 
 ```bash

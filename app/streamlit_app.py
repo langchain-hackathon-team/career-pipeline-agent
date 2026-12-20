@@ -23,7 +23,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from resume_panel import resume_panel, resume_workspace  # noqa: E402
 from backend import (ACTION_LABEL, ARG_LABEL, REJECT_REASONS, RULE_HELP, RULE_LABEL, DemoBackend, LocalBackend,  # noqa: E402
                      action_rows, all_decisions, approval_text, arg_locked, arrival_note, badge_of, error_text, event_id_of, fields_to_decisions,
                      reason_of, resolve_today, result_parts, sender_of, silence_rows, subject_of)
@@ -287,13 +286,10 @@ def show_landing() -> None:
                 '<h1>지원할 곳만 골라<br>초안까지 준비해요</h1>'
                 '<p class="lead">구직 마감일에서 거꾸로 계산해 지금 할 지원만 승인을 요청해요.<br>'
                 '나머지 메일에는 조용히 있고, 왜 조용했는지 기록해 둬요.</p></div>')
-        b1, b2, b3 = st.columns(3)
+        b1, b2, _ = st.columns([1, 1, 1.4])
         if b1.button("데모로 시작하기", type="primary", width="stretch"):
             st.session_state["entered"] = True
             st.session_state["mode"] = "데모"
-            st.rerun()
-        if b3.button("이력서 작성", width="stretch"):
-            st.session_state.update(entered=True, mode="데모", page="이력서 작성")
             st.rerun()
         if b2.button("판단 기록 보기", width="stretch"):
             st.session_state["entered"] = True
@@ -395,16 +391,10 @@ with st.sidebar:
         st.rerun()
 
 show_flash()
-page = st.radio("작업 선택", ["오늘의 브리핑", "이력서 작성"], key="page", horizontal=True,
-                label_visibility="collapsed")
-log = be.decisions()
-seen = {event_id_of(r) for r in log} | {p["event_id"] for p in be.pending()}
-if page == "이력서 작성":
-    resume_workspace(be, seen, subject_of)
-    st.stop()
 st.caption(f"기준일 {today_iso} · 구직 마감일에서 거꾸로 계산해 지금 할 일만 승인을 요청해요")
 st.title("오늘의 브리핑")
 
+log = be.decisions()
 quiet = silence_rows(log)
 
 
@@ -549,11 +539,10 @@ with tab_si:
 
 # ---------------- 받은 메일 ----------------
 with tab_in:
+    seen = {event_id_of(r) for r in log} | {p["event_id"] for p in be.pending()}
     if not seen:
         st.info("받은 메일이 없어요.")
     for eid in sorted(seen):
         meta = be.meta(eid)
         with st.expander(f"{sender_of(meta)} · {subject_of(meta)}"):
             st.text(be.body(eid))
-            if meta.get("kind") == "job":
-                resume_panel(be, eid)
