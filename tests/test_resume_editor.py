@@ -28,7 +28,8 @@ def test_source_only_and_decisions():
         assert "3행" in z.read("drafts/demo-e01/revision-report.md").decode()
 
 
-def test_demo_editor():
+def test_demo_editor(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
     from streamlit.testing.v1 import AppTest
     at = AppTest.from_file(str(ROOT / "app/streamlit_app.py"), default_timeout=30)
     at.session_state["entered"] = True
