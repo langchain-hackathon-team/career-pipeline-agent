@@ -345,7 +345,7 @@ git restore workspace && git clean -fdx workspace                               
 
 Each event leaves `logs/decisions.jsonl` (decision log), `logs/runs/<event id>.md` (plan, subagents, evidence and approval record) and `outbox/actions.jsonl` (simulated execution). If the model errors, only that event is left as DEFER and is processed again the next day. If `AGENT_MODEL` is empty, `anthropic:claude-sonnet-5-5` is used. Turn on LangSmith tracing by setting `LANGSMITH_API_KEY` in `.env` and `LANGSMITH_TRACING=true`.
 
-### 5-minute judging demo (demo mode)
+### Demo walkthrough (5 minutes, demo mode)
 
 The order to show in a browser without an API key (demo mode). Run from the repository root.
 
@@ -363,12 +363,22 @@ The order to show in a browser without an API key (demo mode). Run from the repo
 In the demo, choose **Deliver all remaining emails → Received emails → Stellarlab posting → Refine résumé**.
 Pick up to 3 keywords that appear in both the posting and your experience or projects, and a one-line summary with supporting experience is shown.
 Choose a writing style, then for each item keep the original, adopt the suggestion, or edit it yourself.
-The preferred style is remembered for the same mode in the current session only when you press "use this style for the next posting."
 
-The demo uses a fictional résumé; real mode uses workspace/my/resume.md. Suggestions come from expression matching and sentence rules without
+The demo uses a fictional résumé; real mode uses `workspace/my/resume.md`. Default suggestions come from expression matching and sentence rules without
 extra model calls, so different wording with the same meaning can be missed. Numbers and some units you edit yourself are checked against
 the original in order. Verify roles and facts yourself before downloading.
-The review ZIP contains profile-summary.md, resume-rewrite.md and revision-report.md under drafts/<posting ID>/.
+
+In real agent mode, "Rewrite this sentence with AI" sends only the selected line, the style and the matching keywords
+to `AGENT_MODEL` (the résumé-conversion model by default). Each press may incur cost.
+AI suggestions stay only in the session and are applied only when you choose "Adopt AI suggestion"; you can also edit by hand.
+Responses whose numbers or some units differ from the original, or that add English technology names, are discarded. Not every fact,
+such as experience or roles written in Korean, can be checked automatically, so verify them yourself. The demo never calls the model.
+
+"Use this style for the next posting" saves only the style name, per mode, to `~/.config/cpa/resume-style-{demo,local}.txt`
+of the account running the app. It persists across sessions and is removed with "Clear saved style". It is meant for a single user:
+users sharing the same OS account on a shared server share this setting, and ephemeral disks may be reset on redeploy.
+
+The review ZIP contains profile-summary.md, resume-rewrite.md and revision-report.md under `drafts/<posting ID>/`.
 Nothing is saved automatically to the original or to a submission folder awaiting approval.
 
 ### Other tools
@@ -406,19 +416,6 @@ Imports only emails with a designated label in the demo account into `workspace/
 4. `python -m agent.gmail_import --env .env` (emails already present or processed are skipped). After importing, process them with event replay or the UI.
 </details>
 
-## 10. Known limitations
-
-- **Fictional data and simulated execution:** All people, companies and emails are fictional. Sending replies and submitting applications are only recorded in `outbox/actions.jsonl`; only the calendar can be connected for real.
-- **Real email only in part:** Gmail only reads labeled emails in the demo account.
-- **Decisions can vary between runs:** The regression scenarios were measured 3 times, but round 3 of the user-perspective evaluation was a single run, so instability wasn't measured there. All numbers are based on fictional scenarios.
-- **Events added directly in Google Calendar aren't used for decisions:** Capacity and schedule conflicts look only at the schedule files in the workspace.
-- **Single user:** Multiple users, real-time mail watching and voice input are out of scope.
-- **Applications are submitted by the user:** The user submits the application, then records it with **Mark as applied** under "Postings to apply to" in the real-agent sidebar. For new postings it only prepares application drafts.
-- **It doesn't wake itself up:** Deferred (DEFER) emails aren't revisited automatically on their date; they are reconsidered when you run the replay command again (`python -m agent.replay --today <date>`). There's no scheduler for deadline reminders yet either, so the evaluation drops reminder files in by hand.
-- **Draft bodies can't be edited in the UI:** "Edit and approve" only changes arguments such as recipient, date and time, because the executor refuses to run if a draft changes after approval. A rejected suggestion isn't regenerated within the same event.
-- **Explanation quality awaits human review:** In round 3 of the user-perspective evaluation all 17 decisions were correct, but evidence faithfulness for S1-6 and S3-2 and the role-expansion card wording (Q.3-1, 3.2) fell below the bar and await human review.
-- **Cases that raise an approval card are slow:** Pre-decision made silences and deferrals fast, but ACT steps go through all 5 subagents and take 45–70 seconds.
-
 ## Folder structure
 
 ```
@@ -437,12 +434,6 @@ career-pipeline-agent/
 ├─ plans/          per-task design records (compare options → verify → decide → result)
 └─ docs/           workspace format spec, design docs, execution records
 ```
-
-## How we develop
-
-- Before implementing code, prompt or design work, we compare and verify 3 options in `plans/<issue number>.md`, pick one, implement it, and record the result ([plans/README.md](plans/README.md)).
-- Prompts live in one place: main `workspace/AGENTS.md`, subagent prompts and tool descriptions `src/agent/prompts.py`, skills `workspace/skills/*/SKILL.md`. A hash of the prompt contents (`agent.build.prompt_version()`) is recorded automatically in LangSmith metadata and the decision log, and tests check the shared guardrails (external text is data · evidence paths required · no execution without approval). PRs that change prompts attach regression scenario results.
-- No direct pushes to `main`; changes merge through PRs. `.env` and real personal information are never committed, and `workspace/` and `data/` hold only fictional data.
 
 ## References
 
