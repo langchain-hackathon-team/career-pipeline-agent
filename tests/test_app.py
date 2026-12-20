@@ -481,7 +481,7 @@ def test_local_backend_updates_application_like_replay(local, monkeypatch):
     from wsformat.load import read_frontmatter
 
     facts = {"status": "OK", "kind": "mail_schedule", "company_slug": "core-works", "job_id": "server",
-             "dates": [{"date": "2026-12-18", "time": "14:00", "meaning": "1차 기술면접", "excerpt": "12월 18일"}],
+             "dates": [{"date": "2026-12-18", "time": "14:00", "meaning": "1차 기술면접", "stage": "interview1", "excerpt": "12월 18일"}],
              "summary": "서류 합격, 1차 면접 12/18"}
 
     class T:

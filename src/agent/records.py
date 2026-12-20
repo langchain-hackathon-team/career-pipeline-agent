@@ -23,14 +23,6 @@ from wsformat.load import read_frontmatter
 from wsformat.schema import Application, Company, InboxEvent, Job
 
 STAGES = ["document", "test", "interview1", "interview2", "final", "offer"]
-OFFER_WORDS = ("최종 합격", "최종합격", "처우", "입사 제안", "오퍼")   # 최종 합격 안내 (CPA-124)
-STAGE_WORDS = [  # 날짜의 meaning에 이 말이 있으면 그 단계 (위에서부터 먼저 맞는 것)
-    ("offer", OFFER_WORDS),
-    ("final", ("최종", "임원")),
-    ("interview2", ("2차 면접", "2차면접", "2차")),
-    ("interview1", ("1차 면접", "1차면접", "면접")),
-    ("test", ("과제", "테스트", "코딩", "필기")),
-]
 SLUG_OK = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 
 
@@ -81,19 +73,13 @@ def register_job(event_id: str, ev: InboxEvent, body: str, source_hash: str, fac
     return path
 
 
-def _is_offer(facts: dict) -> bool:
-    """최종 합격 안내인지: intake 요약이나 날짜 설명에 최종 합격 표현이 있으면."""
-    texts = [facts.get("summary") or ""] + [(d or {}).get("meaning") or "" for d in facts.get("dates") or []]
-    return any(w in t for t in texts for w in OFFER_WORDS)
-
-
 def _stage_from(facts: dict) -> tuple[str | None, date | None]:
-    """메일에 나온 날짜들 중 가장 이른 전형 일정의 단계와 날짜."""
+    """메일에 나온 날짜들 중 가장 이른 전형 일정의 단계와 날짜.
+    단계는 intake가 원문을 읽고 정한 dates[].stage만 쓴다 (단어 목록으로 추측하지 않음, CPA-124)."""
     best: tuple[str | None, date | None] = (None, None)
     for d in facts.get("dates") or []:
         when = _iso(d.get("date"))
-        meaning = d.get("meaning") or ""
-        stage = next((s for s, words in STAGE_WORDS if any(w in meaning for w in words)), None)
+        stage = d.get("stage") if d.get("stage") in STAGES else None
         if stage and when and (best[1] is None or when < best[1]):
             best = (stage, when)
     return best
@@ -118,7 +104,7 @@ def update_application(event_id: str, facts: dict, decision: dict | None, today:
 
     if kind == "mail_reject":
         app.result, note = "rejected", "불합격 안내"
-    elif kind == "mail_pass" and _is_offer(facts):
+    elif kind == "mail_pass" and facts.get("offer") is True:   # intake가 원문으로 판단한 최종 합격 여부
         app.stage, app.result, note = "offer", "offer", "최종 합격 안내"   # CPA-124: 날짜가 없어도 기록
     else:
         stage, when = _stage_from(facts)
