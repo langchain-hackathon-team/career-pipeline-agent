@@ -292,7 +292,7 @@ def show_landing() -> None:
         if b2.button("판단 기록 보기", width="stretch"):
             st.session_state["entered"] = True
             st.rerun()
-        st.html('<div class="pp-land"><div class="proof"><span>시나리오 14건 회귀 검사 42/42</span>'
+        st.html('<div class="pp-land"><div class="proof"><span>회귀 시나리오 14건으로 판단 확인</span>'
                 '<span>보내기 전 수신처·파일 확인</span><span>외부 행동은 모두 승인 후</span></div></div>')
     with right:
         st.html(f'<div class="pp-land"><div class="mascot" style="max-width:280px;margin:0 auto">{mascot}</div></div>')
