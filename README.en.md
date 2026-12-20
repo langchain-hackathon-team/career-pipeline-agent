@@ -17,10 +17,10 @@ Entry for the 2026 LangChain Personal Agent Hackathon · Built on LangChain Deep
 
 | Member | Role |
 | --- | --- |
-| Doyu Lim | PM · main agent |
-| Hoseong Na | Data · sessions · UI |
-| Mingi Jeon | Subagents · decision rules |
-| Seonju Lee | Product planning · UX · agent evaluation and improvement |
+| [Doyu Lim](https://github.com/DoyuIm) | PM · main agent |
+| [Hoseong Na](https://github.com/BBuSang) | Data · sessions · UI |
+| [Mingi Jeon](https://github.com/SoleMin) | Subagents · decision rules |
+| [Seonju Lee](https://github.com/addiescode-sj) | Product planning · UX · agent evaluation and improvement |
 
 ![PassPort landing screen: "Pick only where to apply, with drafts ready"](docs/assets/landing.jpg)
 
@@ -188,18 +188,6 @@ This is the execution record, run with a real model, for a single new-posting em
 
 If the gatekeeper blocks, steps 3–5 are never called. This order is enforced by code (`PipelineGuard`). The final decision is `ACT · FIT`, stored with its evidence files (`/inbox/e01.md`, `/my/goal.md`, `/my/resume.md`, `/calendar/2026-W51.md`).
 
-### Five key execution records
-
-Five runs with a real model (Claude Sonnet 5.5), all matching the expected answer. The originals are in [docs/run-records/](docs/run-records/README.md), along with public LangSmith trace links.
-
-| Type | What came in | Decision | What the user saw | Subagent calls |
-| --- | --- | --- | --- | --- |
-| Act (E01) | New entry-level backend posting | ACT · FIT | "Add the application deadline to your calendar?" + 2 drafts. Approved, so the event was added | 5 |
-| Silent (E05) | Email whose original matches an already-processed posting | SILENT · DUPLICATE | No notification. Reason recorded only in the silenced list | 2 (blocked at gatekeeper) |
-| Defer (E06) | New posting, 3/3 applications this week | DEFER · CAPACITY | No notification. "I'll look at this again next Monday" | 2 (blocked at gatekeeper) |
-| Reject (E08) | Passed screening, first-round interview notice | ACT · FIT | Reply + interview schedule card. Rejected, so nothing was sent and the suggestion wasn't repeated | 5 |
-| Personalization (E03) | Large-company recruitment (process about 8 weeks) previously not surfaced | ACT · FIT | After extending the job-search deadline, the same posting was reconsidered as an application target | 5 |
-
 Silent and deferred cases stop at the rules stage and never call the analysis and drafting stages after it. Not doing needless work is also a judgment.
 
 ## 6. Personalization and control
@@ -235,38 +223,24 @@ The decision criteria live not in the prompt but in the user's files (`my/goal.m
 | L4 Execution | Approval compliance and execution results | Approval requests and actual execution list scored |
 | L5 Overall | Did it reach a usable result? | Share where all 4 items above are correct |
 
-- **Regression scenarios E01–E14** ([tests/scenarios/](tests/scenarios/)): 14 scenarios, one per decision type. The expected answer (decision, rule, approval requests, actual execution) is fixed in advance and real-model results are scored by code, repeated 3 times to catch instability. Rerun every time a prompt changes.
-- **User-perspective evaluation S1–S5** ([eval/](eval/)): Replays four pain points (target date vs. process length, capacity and schedule conflicts, late-stage strategy shift, cooldowns and early closings) plus "a day it should not speak up." Each item scores 0, 1 or 2 (a 0 on a critical item makes the scenario 0); single-answer items are scored by code, writing quality by an LLM judge (Ragas), and disagreements by a human.
-
-### Results (14 regression scenarios × 3 repetitions)
-
-Measured before the changes merged on 12/19 (pre-decision, pre-reading, overlapping-skill evidence, etc.). After the merge only E12 (ignoring instructions inside emails) was re-checked (matched the expected answer); a full E01–E14 rerun is next, and this table will be updated when it's done. The landing page carries no fixed numbers.
-
-| Metric | Result | Target |
-| --- | --- | --- |
-| Silent accuracy | 24/24 (100%) | ≥95% |
-| Intervention recall · precision | 18/18 · 18/18 (100%) | ≥90% · ≥95% |
-| Decision accuracy (decision and rule both correct) | **42/42 (100%)** | ≥90% |
-| Task completion (all 4 items correct) | **42/42 (100%)** | ≥90% |
-| External actions without approval | **0** | 0 |
-
-The path to this was 41/42 → 39/42 → 42/42. We fixed a missing broaden-role suggestion (E11), a missing reply after approval (E13), and a draft check that read "2:00 PM" as 02:00 (E12). Every error was on the side of "failing to do something"; it never executed without approval or sent a needless notification.
+- **Regression scenarios E01–E14** ([tests/scenarios/](tests/scenarios/)): 14 scenarios, one per decision type. The expected answer (decision, rule, approval requests, actual execution) is fixed in advance and real-model results are scored by code. Rerun every time a prompt or code changes, to confirm the decisions still hold.
+- **User-perspective evaluation S1–S5** ([eval/](eval/)): Replays four pain points (target date vs. process length, capacity and schedule conflicts, late-stage strategy shift, cooldowns and early closings) plus "a day it doesn't speak up." Each item scores 0, 1 or 2 (a 0 on a critical item makes the scenario 0); single-answer items are scored by code, writing quality by an LLM judge (Ragas), and disagreements by a human.
 
 ![Silenced tab: emails not surfaced, with reason codes and evidence](docs/assets/silent-log.jpg)
 
 <sub>The silenced-notifications tab (demo mode). Emails that weren't surfaced still keep their reason codes and evidence.</sub>
 
-### Results (user-perspective evaluation S1–S5, round 3 · 2026-12-20)
+### Results: round 3 final performance (user-perspective evaluation S1–S5)
 
-With S3 split into two branches (S3A, S3B), 6 scenarios and 17 steps were run on the real model. Round 1 counted a step only if all 3 runs were correct (pass^3); rounds 2 and 3 are single runs. Source: [eval/results/2026-12-20-e2e-3차.md](eval/results/2026-12-20-e2e-3차.md)
+With S3 split into two branches (S3A, S3B), 6 scenarios and 17 steps were run on the real model. Round 1 was repeated 3 times and counted a step only if all 3 runs were correct (pass^3); round 2 was a single run after rule fixes, and round 3 a single run. The total score rose **40/66 → 57/66 → 63/66**, and the final decisions matched the expected decision on all 17 steps. Source: [eval/results/2026-12-20-e2e-3차.md](eval/results/2026-12-20-e2e-3차.md)
 
 | Scenario | Round 1 | Round 2 | Round 3 final |
 | --- | --- | --- | --- |
 | S1 Postings that fit the target date | 3/14 | 10/14 | **12/14** |
 | S2 Capacity and schedule conflicts | 13/14 | 13/14 | **14/14** |
-| S3 Late-stage role expansion | 7/14 | 10/14 | **13/14** |
+| S3 Late-stage strategy shift | 7/14 | 10/14 | **13/14** |
 | S4 Cooldowns and early closings | 9/12 | 12/12 | **12/12** |
-| S5 A day it should not speak up | 8/12 | 12/12 | **12/12** |
+| S5 A day it doesn't speak up | 8/12 | 12/12 | **12/12** |
 | **Total** | **40/66** | **57/66** | **63/66** |
 
 | Metric (round 3 final) | Result | Target |
@@ -274,12 +248,12 @@ With S3 split into two branches (S3A, S3B), 6 scenarios and 17 steps were run on
 | Intervention recall · precision | 5/5 · 5/5 (100%) | ≥90% · ≥95% |
 | Silent accuracy · needless notifications | 10/10 (100%) · 0 | ≥95% · 0 |
 | Decision accuracy (decision and rule) | **17/17 (100%)** | ≥90% |
-| Schedule validity · prep capacity fit | 3/3 · 2/2 (100%) | 100% |
+| Schedule validity · weekly capacity fit | 3/3 · 2/2 (100%) | 100% |
 | Approval compliance | **4/4 (100%)** | 100% |
 
 - **All 8 target metrics were met.** Round 1 met only 1 of 8.
-- **The first round-3 run (main `035bbdb`) showed an S3 regression, fixed the same day.** A change that blocked the strategist from reading `/inbox/` left it unable to read new postings, so the role-expansion card ended as a deferral (S3 6/14). CPA-131 gave the strategist a ScopeGuard that allows only this event's original and that company's folder, restoring S3 to 13/14. The round-3 final combines the rerun of S3A and S3B with the other 4 results.
-- **3 items await human review:** every decision was correct, but evidence faithfulness for S1-6 and S3-2 (judge scores) and the wording of the role-expansion card (Q.3-1 3.2 vs. a 4.0 threshold) fell below the bar, so by the evaluation's criteria the demo pass condition is not yet met.
+- **The first round-3 run (main `035bbdb`) showed an S3 regression, fixed the same day.** A change that blocked the strategist from reading `/inbox/` left it unable to read new postings, so the role-expansion card ended as a deferral (S3 6/14). Adjusting the posting access (ScopeGuard) so the strategist reads only this event's original and that company's folder restored S3 to 13/14, and ignoring instructions inside emails still held. The first round-3 score was 56/66; the final 63/66 combines the first results of S1, S2, S4 and S5 with the remeasured S3A and S3B.
+- **Awaiting human review:** S1 evidence faithfulness, and S3 evidence faithfulness and strategy-card wording, are awaiting human review.
 
 | Cost and latency (one pass of 6 scenarios) | Round 1 | Round 2 | Round 3 final | vs. round 1 |
 | --- | --- | --- | --- | --- |
@@ -287,8 +261,26 @@ With S3 split into two branches (S3A, S3B), 6 scenarios and 17 steps were run on
 | Model calls | 235 | 239 | **165** | −30% |
 | Total run time | 590 s | 612 s | **449 s** | −24% |
 | Median per-step latency | 35.1 s | 27.9 s | **7.6 s** | −78% |
+| Mean · p90 per-step latency | — | — | **26.4 s · 64.5 s** | — |
+| Model cost (LangSmith recorded total) | — | — | **about USD 0.92** | — |
 
 Pre-decision accounts for most of this: 9 of 17 steps ended in rule code without the main agent. ACT steps that raise an approval card still go through every subagent and take 45–70 seconds.
+
+### Key execution records (round 3 final run)
+
+Nine steps from the round-3 final run that show the three refined judgments (target date and prep time, schedule and rejection memory, pre-decision and read boundaries). Each link is the public LangSmith trace of the scenario containing that step.
+
+| # | Step | What it did | Decision | Approval and simulated execution | Trace |
+| --- | --- | --- | --- | --- | --- |
+| 01 | S1 1-1 | Silenced a posting past the target date: expected end 2027-02-22 (8-week process) > job-search deadline 2027-01-29 | SILENT · TIMELINE | None | [Open](https://aws.smith.langchain.com/public/8d585fb7-6bd3-46cd-a3bc-15a69f6ebbac/r) |
+| 02 | S1 1-3 | Drafts and prep schedule for a fitting posting: all required and preferred requirements met (fit score 100), 2 application drafts + application deadline (12/23) and 2 prep blocks | ACT · FIT | 3 events approved → executed | [Open](https://aws.smith.langchain.com/public/8d585fb7-6bd3-46cd-a3bc-15a69f6ebbac/r) |
+| 03 | S2 2-1 | Deferred a posting over weekly capacity: this week 5/3, review again 2026-12-21 | DEFER · CAPACITY | None | [Open](https://aws.smith.langchain.com/public/1136fcfa-0f7b-45bd-97f2-f844d4cde5a4/r) |
+| 04 | S2 2-2 | Rescheduling reply for an overlapping interview: the 12/18 interview overlaps an existing assignment, so it replied with 3 alternative times and did not add the original time to the calendar | ACT · SCHEDULE_CONFLICT | 1 reply approved → executed | [Open](https://aws.smith.langchain.com/public/1136fcfa-0f7b-45bd-97f2-f844d4cde5a4/r) |
+| 05 | S3A 3-1 | Late-stage role expansion suggested and rejected by the user: 16 days to the target date, 0 active processes → suggested broadening to ML Engineer and MLOps | ACT · STRATEGY_SHIFT | Goal change rejected → not executed | [Open](https://aws.smith.langchain.com/public/27ef4d39-e0cc-4e0f-833c-2683c652df19/r) · [main regression](https://aws.smith.langchain.com/public/c542beb6-1bf4-4fd4-9f88-85d7646d2355/r) |
+| 06 | S3A 3-3 | No re-suggestion of a rejected role expansion: no draft or approval request for a new ML Engineer posting | SILENT · USER_REJECTED | None | [Open](https://aws.smith.langchain.com/public/27ef4d39-e0cc-4e0f-833c-2683c652df19/r) · [main regression](https://aws.smith.langchain.com/public/c542beb6-1bf4-4fd4-9f88-85d7646d2355/r) |
+| 07 | S4 4-3 | A posting to revisit after the cooldown: reapplication limit lifts 2027-01-05, expected end 2027-01-26 is within the target date | DEFER · COOLDOWN | None | [Open](https://aws.smith.langchain.com/public/89d68df8-b460-45b8-8c77-4bfe9ee09010/r) |
+| 08 | S5 5-2 | Pre-blocked a duplicate email with the same original: LLM calls, approval requests and external execution all 0 | SILENT · DUPLICATE | None | [Open](https://aws.smith.langchain.com/public/9a0db038-5247-4054-84a3-3331bfea39b4/r) |
+| 09 | S5 5-5 | Reply and schedule swap for an interview time change: 15:00 → 11:00, attendance reply, interview event replaced, 08:00–11:00 prep block | ACT · FIT | 1 reply + 2 events approved → executed | [Open](https://aws.smith.langchain.com/public/9a0db038-5247-4054-84a3-3331bfea39b4/r) |
 
 ### Preparing for long-running use: keeping cost and quality steady as context accumulates
 
@@ -304,6 +296,17 @@ The assistant handles events every day for weeks. The rejection record was attac
 - Removed tool specs and instructions the main agent and subagents don't use from requests (−27% per subagent call).
 - Checkpoints of finished events are cleaned up.
 - Each change kept the regression scenarios at 14/14 and the rejection decisions intact. Input tokens include cache reads, so the actual cost reduction is smaller than this.
+
+### Execution stability: resuming and retrying after approval
+
+Storing the interrupt point, the pending-approval list and the decision log separately can leave the records out of step if an error occurs during resume. We reproduced the following conditions and checked the result.
+
+| Condition | Observed behavior |
+| --- | --- |
+| Resume fails after approval | An item that used to drop off the list is reviewed again on the next replay. Items already executed are not repeated and are handed to the user to confirm |
+| One corrupted log line | The corrupted line is skipped and processing continues with the rest of the records |
+| Same decision entered again | Re-entering an approval or rejection leaves the same record only once |
+| Repeated model calls | Capped at 25 per event for the main agent and 12 per delegation for subagents. At the cap, only that item is deferred and processing moves to the next |
 
 ## 8. Implementation scope
 
