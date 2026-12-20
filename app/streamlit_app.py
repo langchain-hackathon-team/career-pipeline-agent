@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from resume_panel import resume_panel  # noqa: E402
 from backend import (ACTION_LABEL, ARG_LABEL, REJECT_REASONS, RULE_HELP, RULE_LABEL, DemoBackend, LocalBackend,  # noqa: E402
                      action_rows, all_decisions, approval_text, arg_locked, arrival_note, badge_of, error_text, event_id_of, fields_to_decisions,
                      reason_of, resolve_today, result_parts, sender_of, silence_rows, subject_of)
@@ -383,7 +384,7 @@ with st.sidebar:
                 arrive(be, eid, saved=True)
                 st.rerun()
     if be.mode == "demo" and st.button("처음부터", width="stretch"):
-        for k in [k for k in st.session_state if str(k).startswith("be-데모-")]:
+        for k in [k for k in st.session_state if str(k).startswith(("be-데모-", "resume-demo-", "preferred-style-demo"))]:
             st.session_state.pop(k, None)
         st.session_state.pop("notes-데모", None)
         st.rerun()
@@ -544,3 +545,5 @@ with tab_in:
         meta = be.meta(eid)
         with st.expander(f"{sender_of(meta)} · {subject_of(meta)}"):
             st.text(be.body(eid))
+            if meta.get("kind") == "job":
+                resume_panel(be, eid)
