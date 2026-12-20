@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from backend import (ACTION_LABEL, ARG_LABEL, REJECT_REASONS, RULE_HELP, RULE_LABEL, DemoBackend, LocalBackend,  # noqa: E402
-                     action_rows, all_decisions, approval_text, arg_locked, badge_of, error_text, event_id_of, fields_to_decisions,
+                     action_rows, all_decisions, approval_text, arg_locked, arrival_note, badge_of, error_text, event_id_of, fields_to_decisions,
                      reason_of, resolve_today, result_parts, sender_of, silence_rows, subject_of)
 
 try:  # CPA-56: 구글 캘린더 일시 오류. 승인 대기는 그대로 남고, 같은 결정을 다시 보내도 안전하다
@@ -231,9 +231,9 @@ def arrive(be, mail_id: str, *, saved: bool = False) -> None:
             while not job["done"]:
                 time.sleep(0.5)
         r = run(_raise_or_return, job)
-    if r and r["status"] == "waiting_approval":
-        notes().insert(0, f"🔔 승인 요청: {subject_of(be.meta(mail_id))}")
-    # SILENT·DEFER 는 알리지 않는다(침묵 기록에만)
+    line = arrival_note(r, subject_of(be.meta(mail_id)))   # 승인 요청 + 알림 전용 ACT (CPA-124). SILENT·DEFER 는 알리지 않는다
+    if line:
+        notes().insert(0, line)
 
 
 def _raise_or_return(job: dict) -> dict:
