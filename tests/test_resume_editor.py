@@ -51,3 +51,17 @@ def test_multiword_skill_and_number_order():
         documents(rows, rows[0].tags, STYLES[0], {4: ("직접 수정", "GitHub Actions 적용 2초 → 5초")})
     files = documents(rows, rows[0].tags, STYLES[0], {4: ("직접 수정", "GitHub Actions 적용 시간 5초 → 2초")})
     assert "확인 필요" in files["revision-report.md"]
+
+
+def test_standalone_resume(monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file(str(ROOT / "app/streamlit_app.py"), default_timeout=30).run()
+    next(b for b in at.button if b.label == "이력서 작성").click().run()
+    assert not at.exception and at.multiselect[0].value
+    assert not any(b.label.startswith("AI로") for b in at.button)
+    assert at.get("download_button")
+    next(r for r in at.radio if r.label == "반영 방법").set_value("직접 수정").run()
+    assert at.text_area and not at.exception
+    at.radio(key="page").set_value("오늘의 브리핑").run()
+    assert not at.exception and any(b.label == "남은 메일 전부 도착" for b in at.button)
