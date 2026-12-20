@@ -6,12 +6,16 @@ build_agent(workspace=...)로 만든 임시 폴더와 같은 곳을 읽어야 �
 """
 from __future__ import annotations
 
+from datetime import date
+
 from langchain_core.tools import tool
 
 from agent import prompts
 
 from rules import checks
+from rules import workspace as wsf
 from rules.schemas import Evidence, GateResult
+from wsformat.load import load_goal
 
 from .reports import GateReport, require_evidence
 
@@ -78,6 +82,18 @@ def _resolve_company(event_path: str, company_slug: str, workspace=None) -> tupl
     return "", f"회사 폴더 없음: {company_slug}" if company_slug else "회사 이름 없음"
 
 
+def _deadline_outside_search(deadline, today, workspace=None) -> bool:
+    """서류 마감이 오늘보다 이르거나 my/goal.md의 구직 마감일보다 늦은지. 날짜를 읽지 못하면 False."""
+    if not deadline:
+        return False
+    try:
+        d, t = date.fromisoformat(str(deadline)), date.fromisoformat(str(today))
+        goal = load_goal(wsf.root(workspace))
+    except (ValueError, TypeError, OSError):
+        return False
+    return d < t or d > goal.job_search_deadline
+
+
 def _timeline_step(event_path, company_slug, job_id, today, deadline, process_weeks, company_type, workspace=None):
     """전형 기간 검사 인자. 기존 공고는 '<slug>/<job-id>', 새 공고는 EventFacts 값으로 판단한다."""
     if job_id:
@@ -89,9 +105,10 @@ def _timeline_step(event_path, company_slug, job_id, today, deadline, process_we
         kwargs = {"deadline": deadline or None, "process_weeks": process_weeks,
                   "company_type": company_type or "unknown"}
         return ("", today), kwargs, True, ""
-    if process_weeks:
+    if process_weeks or _deadline_outside_search(deadline, today, workspace):
         # Gmail로 온 공고는 kind: mail로 저장된다. 원문에 전형 기간이 적혀 있어 intake가 뽑았으면 새 공고처럼 전형 기간을 본다.
-        # 마감만 있는 메일(리크루터 제안 등)은 회사 유형 기본값으로 추정하게 되므로 지금처럼 메인 판단에 맡긴다.
+        # 마감만 있는 메일도 마감이 이미 지났거나 구직 마감일보다 늦으면 기본 전형 기간 추정 없이 결론이 나므로 검사한다
+        # (공고 파일로 온 같은 공고와 판단을 맞춘다). 그 밖의 마감만 있는 메일은 지금처럼 메인 판단에 맡긴다.
         # (진행 중 전형 메일은 gate가 따로 건너뛴다)
         kwargs = {"deadline": deadline or None, "process_weeks": process_weeks,
                   "company_type": company_type or "unknown"}

@@ -435,6 +435,12 @@ def test_gate_gmail_job_mail_checks_timeline_with_facts(real_ws):
     for kw in ({}, {"deadline": "2026-12-24"}):
         r = sub_tools.gate(path, "", "", "2026-12-16", **kw)
         assert "TIMELINE" not in [c.rule for c in r.checks], kw
+    # 마감이 구직 마감일보다 늦은 메일은 전형 기간이 없어도 공고 파일과 같이 TIMELINE으로 막는다
+    r = sub_tools.gate(path, "", "", "2026-12-16", deadline="2027-03-20")
+    assert r.blocked and r.rule == "TIMELINE", r
+    # 마감이 이미 지난 메일은 CLOSED
+    r = sub_tools.gate(path, "", "", "2026-12-16", deadline="2026-12-10")
+    assert r.blocked and r.rule == "CLOSED", r
 
 
 def test_gate_ongoing_mail_with_deadline_still_skips_timeline(real_ws):
