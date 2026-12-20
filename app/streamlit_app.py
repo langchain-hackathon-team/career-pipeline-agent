@@ -244,6 +244,8 @@ def _raise_or_return(job: dict) -> dict:
 
 def finish(be, eid: str, decisions: dict[int, dict], note: str) -> None:
     r = run(be.resume, eid, decisions)
+    if not r and st.session_state.get("flash"):
+        st.rerun()  # 승인 실패 안내를 다음 클릭까지 미루지 않는다.
     if r:
         notes().insert(0, f"{note}: {subject_of(be.meta(eid))}")
         st.rerun()

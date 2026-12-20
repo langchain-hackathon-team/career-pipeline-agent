@@ -83,10 +83,23 @@ class DemoBackend:
         reqs = pend["approvals"]
         if sorted(decisions) != [r["index"] for r in reqs]:
             raise ValueError("모든 행동에 결정이 필요해요")
-        self._pending.pop(event_id)
+        # 회신 주소가 틀리면 함께 승인한 일정도 실행하지 않고 카드 전체를 유지한다.
+        prepared = []
         for r in reqs:
             d = decisions[r["index"]]
             args = d.get("args") if d["type"] == "edit" else r["args"]
+            if r["name"] == "send_reply" and d["type"] != "reject":
+                meta = self.meta(event_id)
+                sender = (meta.get("sender") or "").strip()
+                if meta.get("kind") != "mail" or not sender:
+                    raise ValueError("원래 발신자를 확인할 수 없어 회신을 보낼 수 없어요.")
+                if str((args or {}).get("to") or "").strip().lower() != sender.lower():
+                    raise ValueError(f"원래 발신자({sender})에게만 회신할 수 있어요. 받는 사람을 수정한 뒤 다시 승인해 주세요.")
+                args = {**args, "to": sender}
+            prepared.append((r, d, args))
+
+        self._pending.pop(event_id)
+        for r, d, args in prepared:
             result = "rejected" if d["type"] == "reject" else "executed"
             if result == "executed":
                 self._outbox.append({"event_id": event_id, "action": r["name"], **args})
