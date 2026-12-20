@@ -190,9 +190,33 @@ def test_main_and_judges_cannot_read_inbox():
 
     assert denies_inbox(MAIN_PERMISSIONS)
     by_name = {s["name"]: s for s in build_subagents()}
-    assert denies_inbox(by_name["gatekeeper"]["permissions"]) and denies_inbox(by_name["strategist"]["permissions"])
-    for name in ("intake", "writer", "jd-analyst"):   # these must read the event text
+    assert denies_inbox(by_name["gatekeeper"]["permissions"])
+    for name in ("intake", "writer", "jd-analyst", "strategist"):   # these must read the event text
         assert not denies_inbox(by_name[name]["permissions"]), name
+    # those that read the event text, other than intake, are limited to this event by ScopeGuard
+    for name in ("writer", "jd-analyst", "strategist"):
+        assert any(type(m).__name__ == "ScopeGuard" for m in by_name[name]["middleware"]), name
+
+
+def test_strategist_reads_own_new_posting_only(ws):
+    """CPA-131: a new posting lives only in /inbox/, and STRATEGY_SHIFT must read it for overlap_skills."""
+    from types import SimpleNamespace
+
+    from langchain_core.messages import HumanMessage
+
+    from agent.subagents.hooks import ScopeGuard
+
+    mail(ws, "s3-1")
+    mail(ws, "e08")
+    state = {"messages": [HumanMessage("공고 직무: ML Engineer, company_slug: (없음), job_id: (없음). 새 공고(/inbox/s3-1.md).")]}
+
+    def call(path):
+        req = SimpleNamespace(tool_call={"name": "read_file", "args": {"file_path": path}, "id": "c1"}, state=state)
+        return ScopeGuard("strategist", ws).wrap_tool_call(req, lambda r: "read")
+
+    assert call("/inbox/s3-1.md") == "read"
+    assert call("/my/resume.md") == "read"
+    assert call("/inbox/e08.md").status == "error"
 
 
 def test_scope_allows_own_event_and_company_only(ws):
