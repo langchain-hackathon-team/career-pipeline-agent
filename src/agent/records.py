@@ -52,8 +52,9 @@ def _slug(facts: dict, ev: InboxEvent, event_id: str, workspace: Path) -> tuple[
 
 def register_job(event_id: str, ev: InboxEvent, body: str, source_hash: str, facts: dict,
                  *, workspace: Path) -> Path | None:
-    """새 공고를 jobs/<event-id>.md로 쓴다. 이미 있는 공고(job_id가 있음)면 쓰지 않고 None."""
-    if ev.kind != "job" or facts.get("job_id"):
+    """새 공고를 jobs/<event-id>.md로 쓴다. 이미 있는 공고(job_id가 있음)면 쓰지 않고 None.
+    Gmail로 온 공고(kind: mail)도 intake가 공고(kind=job)라고 정리했으면 등록한다."""
+    if (ev.kind != "job" and facts.get("kind") != "job") or facts.get("job_id"):
         return None
     slug, exists = _slug(facts, ev, event_id, workspace)
     folder = workspace / "companies" / slug
@@ -64,7 +65,7 @@ def register_job(event_id: str, ev: InboxEvent, body: str, source_hash: str, fac
         (folder / "company.md").write_text(
             dump_frontmatter(company.model_dump(mode="json")) + f"\n\n# {company.name}\n", encoding="utf-8")
     job = Job(
-        title=ev.title or facts.get("summary") or event_id,
+        title=ev.title or ev.subject or facts.get("summary") or event_id,
         role=facts.get("role") or "",
         posted=ev.received,
         deadline=_iso(facts.get("deadline")),
