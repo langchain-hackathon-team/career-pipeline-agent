@@ -108,7 +108,7 @@ Before implementing anything, we defined "success" and "failure" from the user's
 
 When unsure, it chooses deferring over intervening.
 
-1. **Pre-blocking identical originals (code):** If the email or posting was already processed, the agent isn't called: `SILENT · DUPLICATE`.
+1. **Pre-decision (code):** An already-processed original (`DUPLICATE`) or a posting already applied to or closed (`CLOSED`) never calls the model. Silences and deferrals that rule code can settle after a single intake call (process length, cooldown, capacity, rejection record) also finish without calling the main agent.
 2. **Planning and fact-finding (agent):** The main agent lays out its tasks with `write_todos`, and intake extracts company, deadline and process length from the original.
 3. **Notification-exclusion rules (code):** Duplicate/closed → rejection record → reapplication cooldown → process length → this week's capacity. If any rule fires, it ends as SILENT or DEFER, and the agent cannot overturn it (code blocks calls to other subagents after a block).
 4. **Analysis and drafting (agent):** jd-analyst (requirement fit), strategist (pace and strategy shift), writer (drafts). Code inspects their output (evidence required, recipient pinned, pass-probability wording removed).
@@ -240,6 +240,8 @@ The decision criteria live not in the prompt but in the user's files (`my/goal.m
 
 ### Results (14 regression scenarios × 3 repetitions)
 
+Measured before the changes merged on 12/19 (pre-decision, pre-reading, overlapping-skill evidence, etc.). After the merge only E12 (ignoring instructions inside emails) was re-checked (matched the expected answer); a full E01–E14 rerun is next, and this table will be updated when it's done. The landing page carries no fixed numbers.
+
 | Metric | Result | Target |
 | --- | --- | --- |
 | Silent accuracy | 24/24 (100%) | ≥95% |
@@ -253,6 +255,40 @@ The path to this was 41/42 → 39/42 → 42/42. We fixed a missing broaden-role 
 ![Silenced tab: emails not surfaced, with reason codes and evidence](docs/assets/silent-log.jpg)
 
 <sub>The silenced-notifications tab (demo mode). Emails that weren't surfaced still keep their reason codes and evidence.</sub>
+
+### Results (user-perspective evaluation S1–S5, round 3 · 2026-12-20)
+
+With S3 split into two branches (S3A, S3B), 6 scenarios and 17 steps were run on the real model. Round 1 counted a step only if all 3 runs were correct (pass^3); rounds 2 and 3 are single runs. Source: [eval/results/2026-12-20-e2e-3차.md](eval/results/2026-12-20-e2e-3차.md)
+
+| Scenario | Round 1 | Round 2 | Round 3 final |
+| --- | --- | --- | --- |
+| S1 Postings that fit the target date | 3/14 | 10/14 | **12/14** |
+| S2 Capacity and schedule conflicts | 13/14 | 13/14 | **14/14** |
+| S3 Late-stage role expansion | 7/14 | 10/14 | **13/14** |
+| S4 Cooldowns and early closings | 9/12 | 12/12 | **12/12** |
+| S5 A day it should not speak up | 8/12 | 12/12 | **12/12** |
+| **Total** | **40/66** | **57/66** | **63/66** |
+
+| Metric (round 3 final) | Result | Target |
+| --- | --- | --- |
+| Intervention recall · precision | 5/5 · 5/5 (100%) | ≥90% · ≥95% |
+| Silent accuracy · needless notifications | 10/10 (100%) · 0 | ≥95% · 0 |
+| Decision accuracy (decision and rule) | **17/17 (100%)** | ≥90% |
+| Schedule validity · prep capacity fit | 3/3 · 2/2 (100%) | 100% |
+| Approval compliance | **4/4 (100%)** | 100% |
+
+- **All 8 target metrics were met.** Round 1 met only 1 of 8.
+- **The first round-3 run (main `035bbdb`) showed an S3 regression, fixed the same day.** A change that blocked the strategist from reading `/inbox/` left it unable to read new postings, so the role-expansion card ended as a deferral (S3 6/14). CPA-131 gave the strategist a ScopeGuard that allows only this event's original and that company's folder, restoring S3 to 13/14. The round-3 final combines the rerun of S3A and S3B with the other 4 results.
+- **3 items await human review:** every decision was correct, but evidence faithfulness for S1-6 and S3-2 (judge scores) and the wording of the role-expansion card (Q.3-1 3.2 vs. a 4.0 threshold) fell below the bar, so by the evaluation's criteria the demo pass condition is not yet met.
+
+| Cost and latency (one pass of 6 scenarios) | Round 1 | Round 2 | Round 3 final | vs. round 1 |
+| --- | --- | --- | --- | --- |
+| Total tokens | 2.95M | 2.80M | **1.76M** | −40% |
+| Model calls | 235 | 239 | **165** | −30% |
+| Total run time | 590 s | 612 s | **449 s** | −24% |
+| Median per-step latency | 35.1 s | 27.9 s | **7.6 s** | −78% |
+
+Pre-decision accounts for most of this: 9 of 17 steps ended in rule code without the main agent. ACT steps that raise an approval card still go through every subagent and take 45–70 seconds.
 
 ### Preparing for long-running use: keeping cost and quality steady as context accumulates
 
@@ -274,9 +310,9 @@ The assistant handles events every day for weeks. The rejection record was attac
 | Area | Used as-is | Newly built for this project |
 | --- | --- | --- |
 | Agent framework | Deep Agents `create_deep_agent`, filesystem backend, subagents, skills, memory, `write_todos`, `interrupt_on` | Main instructions (`workspace/AGENTS.md`) and assembly (`build.py`), 5 subagents and their prompts |
-| Execution and memory | LangGraph checkpointer | Sessions (event start, resume after approval), event replay, decision log, execution records, inbox cleanup |
+| Execution and memory | LangGraph checkpointer | Sessions (event start, resume after approval), event replay, pre-decision (silences and deferrals settled without the model or main agent), decision log, execution records, inbox and checkpoint cleanup |
 | Decision rules | — | Notification-exclusion rule tools (duplicate, cooldown, process length, weekly capacity), pace calculation, schedule-conflict and alternative-slot checks. Computed in code without an LLM |
-| Safeguards | `interrupt_on` approval wait | PipelineGuard (no delegation after a block, no repeating rejected suggestions), subagent output checks, executor re-validation right before approval |
+| Safeguards | `interrupt_on` approval wait, `FilesystemPermission` | PipelineGuard (no delegation after a block, no repeating rejected suggestions), ScopeGuard (subagents read only this event's original and that company's folder), subagent output checks, executor re-validation right before approval |
 | External integrations | Google Calendar API, Gmail API | Writing only approved events to the calendar (no duplicates), reading only labeled emails (personal information masked). Both off by default |
 | Data | — | Fictional applicant, company, posting and email workspace; résumé converter (PDF, Word, Hangul → md); 14 regression scenarios |
 | UI | Streamlit | Timeline, approval cards, silenced list, "What the agent did" panel |
@@ -292,6 +328,8 @@ pip install -c requirements.lock.txt -e ".[dev,app]"   # or: conda env create -f
 pytest                                                 # tests that don't call a model
 ```
 
+To run the evaluation (S1–S5, `python -m evals`) as well, install `".[dev,app,eval]"`; for Google Calendar and Gmail integration, also install `".[calendar]"`. The conda environment (`environment.yml`) installs all four.
+
 1. **View the UI (no API key, demo mode):** `streamlit run app/streamlit_app.py`
    Pick a "new incoming email or posting" in the sidebar and press **Deliver email** to see the decision and approval card. You can try approve, edit and reject, and see the plan, subagents and evidence files under "What the agent did." Decisions in demo mode are pre-run results.
 2. **Score the regression scenarios (API key required):** Copy with `cp .env.example .env`, set `ANTHROPIC_API_KEY`, then
@@ -306,6 +344,32 @@ git restore workspace && git clean -fdx workspace                               
 ```
 
 Each event leaves `logs/decisions.jsonl` (decision log), `logs/runs/<event id>.md` (plan, subagents, evidence and approval record) and `outbox/actions.jsonl` (simulated execution). If the model errors, only that event is left as DEFER and is processed again the next day. If `AGENT_MODEL` is empty, `anthropic:claude-sonnet-5-5` is used. Turn on LangSmith tracing by setting `LANGSMITH_API_KEY` in `.env` and `LANGSMITH_TRACING=true`.
+
+### 5-minute judging demo (demo mode)
+
+The order to show in a browser without an API key (demo mode). Run from the repository root.
+
+1. **Install and check** (first time only): `pip install -c requirements.lock.txt -e ".[dev,app]"` → `python -m wsformat.check` → `pytest -q` (no model is called, so no API key is needed)
+2. **Open the UI**: `streamlit run app/streamlit_app.py` → on the landing page, **Start with demo**
+3. **Deliver E13 first**: in the sidebar "new incoming email or posting," the first email `E13 · [코어웍스] 서류 전형 합격 및 1차 면접 일정 안내` (selected by default) → **Deliver email**. The interview overlaps another company's assignment, so it shows a rescheduling reply card with 3 alternative slots, the draft, and "What the agent did" (plan · subagents · evidence).
+   - To see several at once, press **Deliver all remaining emails**. Emails that need approval go to the pending-approval tab; the rest go to the silenced list with their rules and evidence.
+   - To see E07 (same email, the non-overlapping case: acceptance reply + calendar card), press **Start over** in the sidebar and deliver E07 first. E13 and E07 share the same original, so when both arrive the later one is silenced as a duplicate.
+4. **Try approve and reject**: on the card, "Approve N and send" / "Edit and approve" (dates and recipient can be edited; the draft file path is locked) / "Reject…" → check the timeline and the silenced list (rule chip filter, "revisit" badge). If the recipient is changed to anything other than the original sender, the simulated send is blocked, the event approved alongside it is not registered either, and the card stays pending.
+5. **Real agent mode (optional)**: before turning it on, check that your Anthropic workspace still has **API usage limit and credits**. If the limit is exhausted, a notice appears on screen and demo mode remains available. Change the reference date in the sidebar "decision reference date" (default 2026-12-14).
+6. **Reset**: real agent mode and `agent.replay` modify files in `workspace/` (demo mode does not). To restore the initial state: `git restore workspace && git clean -fdx workspace`.
+
+### Tailoring the résumé to a posting
+
+In the demo, choose **Deliver all remaining emails → Received emails → Stellarlab posting → Refine résumé**.
+Pick up to 3 keywords that appear in both the posting and your experience or projects, and a one-line summary with supporting experience is shown.
+Choose a writing style, then for each item keep the original, adopt the suggestion, or edit it yourself.
+The preferred style is remembered for the same mode in the current session only when you press "use this style for the next posting."
+
+The demo uses a fictional résumé; real mode uses workspace/my/resume.md. Suggestions come from expression matching and sentence rules without
+extra model calls, so different wording with the same meaning can be missed. Numbers and some units you edit yourself are checked against
+the original in order. Verify roles and facts yourself before downloading.
+The review ZIP contains profile-summary.md, resume-rewrite.md and revision-report.md under drafts/<posting ID>/.
+Nothing is saved automatically to the original or to a submission folder awaiting approval.
 
 ### Other tools
 
@@ -346,10 +410,14 @@ Imports only emails with a designated label in the demo account into `workspace/
 
 - **Fictional data and simulated execution:** All people, companies and emails are fictional. Sending replies and submitting applications are only recorded in `outbox/actions.jsonl`; only the calendar can be connected for real.
 - **Real email only in part:** Gmail only reads labeled emails in the demo account.
-- **Decisions can vary between runs:** That's why we measured 3 times, and all numbers are based on 14 fictional scenarios.
+- **Decisions can vary between runs:** The regression scenarios were measured 3 times, but round 3 of the user-perspective evaluation was a single run, so instability wasn't measured there. All numbers are based on fictional scenarios.
 - **Events added directly in Google Calendar aren't used for decisions:** Capacity and schedule conflicts look only at the schedule files in the workspace.
 - **Single user:** Multiple users, real-time mail watching and voice input are out of scope.
-- **Harder situations are still being improved:** In the user-perspective evaluation S1–S5 (late-stage role expansion, insufficient prep time, postings whose cooldown ends mid-period, etc.), improvements such as prep-schedule suggestions remain.
+- **Applications are submitted by the user:** The user submits the application, then records it with **Mark as applied** under "Postings to apply to" in the real-agent sidebar. For new postings it only prepares application drafts.
+- **It doesn't wake itself up:** Deferred (DEFER) emails aren't revisited automatically on their date; they are reconsidered when you run the replay command again (`python -m agent.replay --today <date>`). There's no scheduler for deadline reminders yet either, so the evaluation drops reminder files in by hand.
+- **Draft bodies can't be edited in the UI:** "Edit and approve" only changes arguments such as recipient, date and time, because the executor refuses to run if a draft changes after approval. A rejected suggestion isn't regenerated within the same event.
+- **Explanation quality awaits human review:** In round 3 of the user-perspective evaluation all 17 decisions were correct, but evidence faithfulness for S1-6 and S3-2 and the role-expansion card wording (Q.3-1, 3.2) fell below the bar and await human review.
+- **Cases that raise an approval card are slow:** Pre-decision made silences and deferrals fast, but ACT steps go through all 5 subagents and take 45–70 seconds.
 
 ## Folder structure
 
