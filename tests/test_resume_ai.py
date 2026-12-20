@@ -1,3 +1,4 @@
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -56,13 +57,16 @@ with patch.object(panel, "rewrite", return_value="Redis 적용으로 5초에서 
 
 
 def test_new_session_and_ai_ui(monkeypatch, tmp_path):
+    # AppTest 임시 스크립트에서도 실행 위치와 무관하게 app 패키지를 찾도록 한다.
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / "my").mkdir()
     (tmp_path / "my/resume.md").write_text("## 프로젝트\n- " + ROW.text)
 
     def opened():
         app = AppTest.from_string(PANEL, default_timeout=15).run()
-        app.checkbox[0].check().run()
+        assert not app.exception
+        app.checkbox(key="resume-local-job").check().run()
         assert not app.exception
         return app
 
