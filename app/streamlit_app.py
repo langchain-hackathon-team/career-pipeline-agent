@@ -357,6 +357,20 @@ with st.sidebar:
                                help="원인을 고치지 않았으면 같은 오류가 날 수 있어요."):
                     arrive(be, eid, saved=True)
                     st.rerun()
+    if be.mode != "demo" and be.unapplied_jobs():   # CPA-125: 사용자가 직접 지원한 공고를 기록
+        st.divider()
+        st.markdown("### 지원할 공고")
+        st.caption("지원서를 직접 냈으면 기록해 주세요. 지원 수·페이스와 이후 전형 메일 처리에 쓰여요.")
+        for j in be.unapplied_jobs()[:8]:
+            due = f' · 마감 {j["deadline"].strftime("%m/%d")}' if j["deadline"] else " · 상시"
+            st.caption(f'{j["title"]}{due}')
+            if st.button("지원 완료로 기록", key=f'ap-{j["slug"]}-{j["job_id"]}', width="stretch"):
+                try:
+                    be.mark_applied(j["slug"], j["job_id"])
+                    notes().insert(0, f'✅ 지원 완료 기록: {j["title"]}')
+                except ValueError as e:
+                    st.warning(str(e))
+                st.rerun()
     if be.mode != "demo":
         for eid in be.undecided():
             subj = subject_of(be.meta(eid)) or eid
