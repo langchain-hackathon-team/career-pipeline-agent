@@ -494,3 +494,33 @@ def test_local_backend_updates_application_like_replay(local, monkeypatch):
     assert read_frontmatter(app)[0]["stage"] == "document"   # 승인 대기 중에는 그대로
     local.resume("demo-e07", {0: {"type": "approve"}})
     assert read_frontmatter(app)[0]["stage"] == "interview1"
+
+
+@pytest.mark.parametrize("address", ["qa@demo.example", "", "  "])
+def test_demo_wrong_recipient_keeps_entire_card(address):
+    be = B.DemoBackend()
+    eid = "demo-e07"
+    reply = be.arrive(eid)["approvals"][0]["args"]
+    decisions = {0: {"type": "edit", "args": {**reply, "to": address}}, 1: {"type": "approve"}}
+    with pytest.raises(ValueError, match="원래 발신자"):
+        be.resume(eid, decisions)
+    assert be.pending() and not be.outbox(eid) and not be.decisions("approval")
+    decisions[0]["args"]["to"] = f" {reply['to'].upper()} "
+    be.resume(eid, decisions)
+    assert not be.pending() and len(be.outbox(eid)) == 2
+    assert be.outbox(eid)[0]["to"] == reply["to"]
+
+
+def test_demo_recipient_error_and_retry_in_ui():
+    from streamlit.testing.v1 import AppTest
+
+    at = _entered(AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30)).run()
+    next(b for b in at.button if b.label == "메일 도착").click().run()
+    key = "tx-demo-e13-0-to"
+    sender = at.text_input(key=key).value
+    at.text_input(key=key).set_value("qa@demo.example")
+    at.button(key="ed-demo-e13").click().run()
+    assert not at.exception and any("원래 발신자" in e.value for e in at.error)
+    at.text_input(key=key).set_value(sender)
+    at.button(key="ed-demo-e13").click().run()
+    assert not at.exception and not at.error and at.tabs[0].label == "승인 대기 (0)"
