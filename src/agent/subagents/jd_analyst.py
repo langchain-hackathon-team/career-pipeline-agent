@@ -8,7 +8,7 @@ from agent import prompts
 from agent.guard import UNUSED_FILE_TOOLS, ToolFilter
 
 from .common import READ_ONLY, SONNET, resolve_model, structured
-from .hooks import EvidenceRequired, FitScore, StructuredOutputRetry
+from .hooks import EvidenceRequired, FitScore, ScopeGuard, StructuredOutputRetry
 from .reports import FitReport
 
 NAME = "jd-analyst"
@@ -30,6 +30,6 @@ def spec(workspace=None, tools: dict | None = None) -> dict:
         "skills": ["/skills/fit-scoring/"],
         "permissions": READ_ONLY,
         "middleware": [StructuredOutputRetry(NAME), ToolFilter(UNUSED_FILE_TOOLS, prompts.SUBAGENT_TOOL_HIDDEN),  # CPA-96 retry, CPA-93 filter
-                       FitScore(workspace), EvidenceRequired()],
+                       FitScore(workspace), EvidenceRequired(), ScopeGuard(NAME, workspace)],  # CPA-115
         "response_format": structured(model, FitReport),
     }

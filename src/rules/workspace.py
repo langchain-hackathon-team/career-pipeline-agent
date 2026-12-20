@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 from datetime import date
@@ -70,6 +71,7 @@ def read_jsonl(rel_path: str, workspace=None) -> list[dict]:
         try:
             row = json.loads(line) if line.strip() else None
         except json.JSONDecodeError:
+            logging.getLogger(__name__).warning("깨진 줄을 건너뜀: %s", rel_path)
             continue
         if isinstance(row, dict):
             out.append(row)

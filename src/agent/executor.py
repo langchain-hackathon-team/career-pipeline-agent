@@ -178,6 +178,8 @@ def record_rejection(workspace: Path, event_id: str, name: str, args: dict, reas
     cell = lambda s: str(s).replace("|", "/").replace("\n", " ").strip()  # noqa: E731
     action = f"{name} {json.dumps(args, ensure_ascii=False, sort_keys=True)}"
     text = p.read_text(encoding="utf-8")
+    if f"| {cell(event_id)} | {cell(action)} |" in text:   # retried resume: same rejection once (CPA-118)
+        return
     if not text.endswith("\n"):
         text += "\n"
     text += f"| {today.isoformat()} | {cell(event_id)} | {cell(action)} | {cell(reason) or '사유 없음'} |\n"
@@ -413,10 +415,9 @@ def _remove_item(ws: Path, old: tuple[Path, CalendarItem], client) -> None:
 
 
 def _outbox_rows(ws: Path) -> list[dict]:
-    p = ws / "outbox" / "actions.jsonl"
-    if not p.is_file():
-        return []
-    return [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines() if line.strip()]
+    from rules.workspace import read_jsonl
+
+    return read_jsonl(OUTBOX, ws)
 
 
 def _submit_application(ws: Path, event_id: str, args: dict, expected: str | None, today: date) -> str:

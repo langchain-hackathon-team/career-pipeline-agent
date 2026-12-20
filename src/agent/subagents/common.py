@@ -12,6 +12,9 @@ SONNET = "anthropic:claude-sonnet-5-5"
 # 판단만 하는 서브에이전트: workspace를 읽기만 한다
 READ_ONLY = [FilesystemPermission(operations=["write"], paths=["/**"], mode="deny")]
 
+# 원문(/inbox/)을 읽을 이유가 없는 판단 서브에이전트(gatekeeper·strategist): 원문 속 지시에 닿지 않게 읽기도 막는다 (CPA-115, E12)
+READ_ONLY_NO_INBOX = [FilesystemPermission(operations=["read"], paths=["/inbox/**"], mode="deny"), *READ_ONLY]
+
 # writer: /drafts/ 아래만 쓴다. 규칙은 선언 순서대로 첫 번째로 맞는 것이 이긴다
 DRAFTS_ONLY = [
     FilesystemPermission(operations=["write"], paths=["/drafts/**"], mode="allow"),

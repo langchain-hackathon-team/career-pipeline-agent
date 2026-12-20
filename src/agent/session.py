@@ -82,8 +82,7 @@ def list_events(workspace: Path) -> list[dict]:
 
 def read_decisions(workspace: Path, kind: str | None = None, event: str | None = None) -> list[dict]:
     """logs/decisions.jsonl 을 시간순으로. kind = decision | approval, event = inbox/<id>.md"""
-    p = Path(workspace) / "logs" / "decisions.jsonl"
-    rows = [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip()] if p.exists() else []
+    rows = rules_ws.read_jsonl("logs/decisions.jsonl", workspace)   # skips a torn line instead of failing (CPA-118)
     return [r for r in rows if (kind is None or r.get("kind") == kind) and (event is None or r.get("event") == event)]
 
 
@@ -142,6 +141,24 @@ def prune_checkpoints(workspace: Path, checkpointer: Any = None) -> int:
         for tid in stale:
             cp.delete_thread(tid)
     return len(stale)
+
+
+def executed_actions(workspace: Path, pend: dict) -> list[str]:
+    """이 승인 대기(thread)에서 이미 실행된 외부 행동 이름. 판단 로그의 approval 줄(result=executed)로 본다."""
+    return [r.get("action") for r in read_decisions(workspace, kind="approval", event=pend["event"])
+            if r.get("thread_id") == pend.get("thread_id") and r.get("result") == "executed"]
+
+
+def drop_pending(workspace: Path, event_id: str) -> list[str]:
+    """승인 대기를 버린다(재개가 실패했거나 체크포인트를 잃은 경우, CPA-117). 이미 실행된 행동 이름을 돌려준다.
+    체크포인트 thread는 승인 대기에서 빠졌으므로 다음 prune_checkpoints 가 지운다. 실행은 하지 않는다."""
+    pp = pending_path(workspace, event_id)
+    try:
+        pend = json.loads(pp.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        pend = {}
+    pp.unlink(missing_ok=True)
+    return executed_actions(workspace, pend) if pend.get("event") else []
 
 
 def default_agent_factory(workspace: Path, checkpointer: Any):
@@ -275,10 +292,26 @@ def _tracing_on() -> bool:
 
 def _log(workspace: Path, row: dict) -> None:
     """logs/decisions.jsonl 한 줄 (CPA-4, docs/decision-format.md: kind=decision|approval)."""
-    p = Path(workspace) / "logs" / "decisions.jsonl"
+    append_jsonl(Path(workspace) / "logs" / "decisions.jsonl", row)
+
+
+def append_jsonl(p: Path, row: dict) -> None:
+    """jsonl 한 줄 추가. 앞 줄이 쓰다 만 채로 끝났으면 줄을 바꿔 새 줄까지 깨지지 않게 한다 (CPA-118)."""
     p.parent.mkdir(parents=True, exist_ok=True)
-    with p.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
+    with p.open("a+b") as f:
+        if f.tell():   # append mode: position is at the end
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b"\n":
+                f.write(b"\n")
+        f.write((json.dumps(row, ensure_ascii=False, default=str) + "\n").encode("utf-8"))
+
+
+def _write_atomic(p: Path, text: str) -> None:
+    """Write via a temp file + os.replace so a crash never leaves a half-written pending file (CPA-118)."""
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, p)
 
 
 def _head(pend: dict, kind: str) -> dict:
@@ -305,18 +338,22 @@ def _mark_seen(workspace: Path, rel: str, decision: dict | None) -> None:
     if (decision or {}).get("decision") not in ("ACT", "SILENT"):
         return
     _, body, _ = read_event(rel, workspace)   # check_duplicate 와 같은 본문·해시
-    p = Path(workspace) / "logs" / "seen.jsonl"
-    p.parent.mkdir(parents=True, exist_ok=True)
-    with p.open("a", encoding="utf-8") as f:
-        f.write(json.dumps({"hash": rules_ws.body_hash(body), "event": rel}, ensure_ascii=False) + "\n")
+    append_jsonl(Path(workspace) / "logs" / "seen.jsonl", {"hash": rules_ws.body_hash(body), "event": rel})
 
 
 def _log_approvals(workspace: Path, pend: dict, reqs: list[dict], human: list[dict], results: list[dict]) -> None:
+    """승인 줄을 남긴다. 재개를 다시 시도해도(같은 thread·행동·인자·선택) 한 번만 남긴다 (CPA-118, 형식은 그대로)."""
+    def same(row: dict) -> tuple:
+        return (row.get("thread_id"), row.get("action"), json.dumps(row.get("args") or {}, sort_keys=True, default=str), row.get("choice"))
+
+    done = {same(r) for r in read_decisions(workspace, kind="approval", event=pend["event"])}
     for r, h, res in zip(reqs, human, results):
         args = (h.get("edited_action") or {}).get("args") if h["type"] == "edit" else r.get("args")
         msg = h.get("message", "") if res["status"] == "rejected" else (res.get("detail", "") if res["status"] == "refused" else "")
-        _log(workspace, {**_head(pend, "approval"), "action": r["name"], "args": args or {}, "choice": h["type"],
-                         "result": res["status"], "message": msg})
+        row = {**_head(pend, "approval"), "action": r["name"], "args": args or {}, "choice": h["type"],
+               "result": res["status"], "message": msg}
+        if same(row) not in done:
+            _log(workspace, row)
 
 
 def _step(workspace: Path, agent, cfg: dict, pend: dict, state: dict) -> dict:
@@ -329,8 +366,7 @@ def _step(workspace: Path, agent, cfg: dict, pend: dict, state: dict) -> dict:
         pend["snapshots"] = executor.snapshot(pend["event_id"], approvals, workspace)
         pend["why"] = card_reasons(state)   # 카드의 "이렇게 판단했어요" (H3)
         pend["slots"] = card_slots(state)   # 발송 직전 대체 일시 재검증 (M4)
-        pp.parent.mkdir(parents=True, exist_ok=True)
-        pp.write_text(json.dumps(pend, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+        _write_atomic(pp, json.dumps(pend, ensure_ascii=False, indent=1, default=str))
         return _result("waiting_approval", pend, state, approvals)
     pp.unlink(missing_ok=True)
     decision = _with_why_now(_decision(state), state, pend, workspace)
