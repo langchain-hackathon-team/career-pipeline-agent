@@ -88,7 +88,7 @@ def intro(chosen, rows):
     return f"{' · '.join(chosen)} | {best.section} — {best.text}"
 
 
-def documents(rows, chosen, style, choices):
+def documents(rows, chosen, style, choices, ai=None):
     if not chosen or not set(chosen) <= {t for r in rows for t in r.tags}:
         raise ValueError("원문 근거가 있는 키워드를 선택해 주세요.")
     summary = ["# 한 줄 소개", intro(chosen, rows), "## 키워드별 근거"]
@@ -100,12 +100,20 @@ def documents(rows, chosen, style, choices):
     for row in rows:
         suggestion, why = suggest(row, style, chosen)
         action, edited = choices[row.number]
-        final = {"원문 유지": row.text, "제안 채택": suggestion, "직접 수정": edited.strip()}[action]
+        alternative = (ai or {}).get(row.number)
+        if alternative:
+            from agent.resume_ai import validate
+            alternative = validate(row.text, alternative)
+        final = {"AI 제안 채택": alternative, "원문 유지": row.text, "제안 채택": suggestion, "직접 수정": edited.strip()}[action]
         if not final or (action == "직접 수정" and facts(final) != facts(row.text)):
             raise ValueError(f"{row.number}행의 내용과 수치·단위를 원문과 대조해 주세요.")
         draft.extend([f"## {row.section}", final])
         report.extend([f"## {row.source}", f"원문 — {row.text}", f"제안 — {suggestion}",
                        f"이유 — {why}", f"결정 — {action}", f"최종 — {final}"])
+        if alternative:
+            report.append(f"AI 제안 — {alternative}")
+        if action == "AI 제안 채택":
+            report.append("확인 필요 — AI가 기술·역할·성과를 정확히 표현했는지 확인하세요.")
         if action == "직접 수정":
             report.append("확인 필요 — 직접 수정한 기술·역할·성과가 원문과 일치하는지 확인하세요.")
     return {name: "\n\n".join(lines) + "\n" for name, lines in (
