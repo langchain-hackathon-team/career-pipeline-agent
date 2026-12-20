@@ -776,3 +776,104 @@ class ScopeGuard(AgentMiddleware):
 
     async def awrap_tool_call(self, request, handler):
         return self._refusal(request) or await handler(request)
+
+
+# ---------- 겹치는 기술 근거 (CPA-98) ----------
+
+_JOB_PATH = re.compile(r"^(inbox/[^/]+\.md|companies/[^/]+/jobs/[^/]+\.md)$")
+_SHORT_SKILL = re.compile(r"[A-Za-z0-9+#.]{1,2}")
+RESUME_PATH = "my/resume.md"
+
+
+def _read_paths(state) -> list[str]:
+    """서브에이전트가 read_file로 읽은 경로(workspace 기준, 읽은 순서, 중복 없음)."""
+    from langchain_core.messages import AIMessage
+
+    out: list[str] = []
+    for msg in state["messages"]:
+        if isinstance(msg, AIMessage):
+            for tc in msg.tool_calls or []:
+                if tc.get("name") == "read_file":
+                    p = str((tc.get("args") or {}).get("file_path") or "").strip().lstrip("/")
+                    if p and p not in out:
+                        out.append(p)
+    return out
+
+
+def _body(text: str) -> str:
+    """YAML frontmatter를 뺀 본문. 제목 줄(title:)이 근거 줄로 잡히지 않게 한다."""
+    if text.startswith("---"):
+        parts = text.split("---", 2)
+        if len(parts) == 3:
+            return parts[2]
+    return text
+
+
+def skill_line(text: str, skill: str) -> str | None:
+    """skill 표기가 처음 나오는 줄(앞의 '- ' 제거). 대소문자 무시, 두 글자 이하 영문 표기('Go', 'R')는 단어 경계로만."""
+    key = (skill or "").strip()
+    if not key:
+        return None
+    if _SHORT_SKILL.fullmatch(key):
+        pat = re.compile(rf"(?<![A-Za-z0-9]){re.escape(key)}(?![A-Za-z0-9])", re.IGNORECASE)
+        hit = pat.search
+    else:
+        low = key.casefold()
+        hit = lambda line: low in line.casefold()  # noqa: E731
+    for line in _body(text).splitlines():
+        s = line.strip()
+        if s and not s.startswith("#") and hit(s):
+            return re.sub(r"^[-*]\s+", "", s)
+    return None
+
+
+class OverlapEvidence(AgentMiddleware):
+    """strategist의 겹치는 기술(overlap_skills)을 공고·이력서 원문과 대조해 근거 줄을 붙인다 (CPA-98, 2차 P1-3).
+
+    - STRATEGY_SHIFT일 때만. 기술 고르기·문장은 LLM이 하고, 코드는 원문에 그 표기가 있는지 대조만 한다
+    - 공고 경로는 strategist가 read_file로 읽은 공고(inbox/*.md 또는 companies/*/jobs/*.md)에서 찾는다
+    - 기술마다 (공고 경로, 그 줄), (my/resume.md, 그 줄)을 evidence에 붙인다. 이미 같은 근거가 있으면 건너뛴다
+    - 공고에서 찾지 못한 기술은 빼지 않고 "공고에서 찾지 못함"만 남긴다(카드 문장 advice와 어긋나지 않게)
+    - after_agent는 미들웨어 목록 역순으로 돈다: 목록에서 PaceFromTool 앞에 두어 USER_REJECTED 전환 뒤에 돈다
+    """
+
+    def __init__(self, workspace=None):
+        super().__init__()
+        self.workspace = workspace
+
+    def _text(self, rel: str) -> str | None:
+        from rules import workspace as wsf
+
+        try:
+            return wsf.resolve(rel, self.workspace).read_text(encoding="utf-8")
+        except (ValueError, OSError):
+            return None
+
+    def after_agent(self, state, runtime):
+        from rules.schemas import Evidence
+
+        from .reports import StrategyReport
+
+        report = state.get("structured_response")
+        if (not isinstance(report, StrategyReport) or report.status != "OK"
+                or report.verdict != "STRATEGY_SHIFT" or not report.overlap_skills):
+            return None
+        jobs = [(p, t) for p in _read_paths(state) if _JOB_PATH.match(p) and (t := self._text(p)) is not None]
+        resume = self._text(RESUME_PATH)
+        known = {(e.path.strip().lstrip("/"), e.excerpt) for e in report.evidence}
+        added: list[Evidence] = []
+
+        def add(path: str, excerpt: str) -> None:
+            if (path, excerpt) not in known:
+                known.add((path, excerpt))
+                added.append(Evidence(path=path, excerpt=excerpt))
+
+        for skill in report.overlap_skills:
+            found = next(((p, line) for p, t in jobs if (line := skill_line(t, skill))), None)
+            if jobs:
+                add(*(found if found else (jobs[0][0], f"겹치는 기술 {skill}: 공고에서 찾지 못함")))
+            if resume is not None and (line := skill_line(resume, skill)):
+                add(RESUME_PATH, line)
+        if not added:
+            return None
+        return {"structured_response": report.model_copy(update={"evidence": list(report.evidence) + added})}

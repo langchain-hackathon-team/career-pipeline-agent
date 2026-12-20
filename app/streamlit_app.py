@@ -24,7 +24,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from backend import (ACTION_LABEL, ARG_LABEL, REJECT_REASONS, RULE_HELP, RULE_LABEL, DemoBackend, LocalBackend,  # noqa: E402
-                     action_rows, all_decisions, approval_text, arg_locked, badge_of, error_text, event_id_of, fields_to_decisions,
+                     action_rows, all_decisions, approval_text, arg_locked, arrival_note, badge_of, error_text, event_id_of, fields_to_decisions,
                      reason_of, resolve_today, result_parts, sender_of, silence_rows, subject_of)
 
 try:  # CPA-56: 구글 캘린더 일시 오류. 승인 대기는 그대로 남고, 같은 결정을 다시 보내도 안전하다
@@ -58,6 +58,7 @@ st.html("""<style>
 .pp-act{display:grid;grid-template-columns:28px 1fr;gap:12px;padding:16px;border:1px solid var(--line);border-radius:12px;margin-top:12px}
 .pp-act .no{width:28px;height:28px;border-radius:8px;background:var(--black);color:#fff;font-weight:700;font-size:14px;
   display:flex;align-items:center;justify-content:center}
+.pp-why{margin-top:12px;padding:12px 16px;border-radius:12px;background:var(--line)}.pp-why ul{margin:6px 0 0 18px;font-size:14px;line-height:20px}
 .pp-kv{display:grid;grid-template-columns:88px 1fr;gap:4px 12px;font-size:14px;line-height:20px;margin:8px 0 0}
 .pp-kv dt{color:var(--muted);font-weight:500}.pp-kv dd{margin:0;font-weight:500;word-break:break-all}
 .pp-draft{background:var(--canvas);border-radius:12px;padding:16px;font-size:15px;line-height:24px;margin-top:12px;white-space:pre-wrap}
@@ -105,8 +106,9 @@ def revisit_html(r: dict) -> str:
     return f'<span class="pp-badge b-defer">{d[5:7]}/{d[8:10]}에 다시 봐요</span>' if len(d) == 10 else ""
 
 
-def approval_html(meta: dict, reqs: list[dict], drafts: dict[str, str]) -> tuple[str, set[str]]:
-    """승인 카드의 보여 주기 부분(머리·행동별 표·초안). 카드에 넣은 초안 이름도 돌려준다."""
+def approval_html(meta: dict, reqs: list[dict], drafts: dict[str, str], why: list[str] | None = None) -> tuple[str, set[str]]:
+    """승인 카드의 보여 주기 부분(머리·판단 근거·행동별 표·초안). 카드에 넣은 초안 이름도 돌려준다.
+    why: 서브에이전트 보고서에서 코드가 뽑은 "이렇게 판단했어요" 줄(메일에서 온 글자가 섞일 수 있어 모두 esc)."""
     used: set[str] = set()
     acts = []
     for a in reqs:
@@ -123,6 +125,9 @@ def approval_html(meta: dict, reqs: list[dict], drafts: dict[str, str]) -> tuple
             f'<span class="meta">받은 날 {esc(meta.get("received", ""))}</span></div>'
             f'<h3>{esc(subject_of(meta))}</h3><p class="meta">{esc(sender_of(meta))}</p>'
             f'<p style="margin-top:16px">아래 {len(reqs)}가지를 하려고 해요. 누르기 전에는 아무것도 보내지 않아요.</p>')
+    if why:
+        head += ('<div class="pp-why"><b>이렇게 판단했어요</b><ul>'
+                 + "".join(f"<li>{esc(w)}</li>" for w in why) + "</ul></div>")
     return f'<div class="pp">{head}{"".join(acts)}</div>', used
 
 
@@ -226,9 +231,9 @@ def arrive(be, mail_id: str, *, saved: bool = False) -> None:
             while not job["done"]:
                 time.sleep(0.5)
         r = run(_raise_or_return, job)
-    if r and r["status"] == "waiting_approval":
-        notes().insert(0, f"🔔 승인 요청: {subject_of(be.meta(mail_id))}")
-    # SILENT·DEFER 는 알리지 않는다(침묵 기록에만)
+    line = arrival_note(r, subject_of(be.meta(mail_id)))   # 승인 요청 + 알림 전용 ACT (CPA-124). SILENT·DEFER 는 알리지 않는다
+    if line:
+        notes().insert(0, line)
 
 
 def _raise_or_return(job: dict) -> dict:
@@ -287,14 +292,14 @@ def show_landing() -> None:
         if b2.button("판단 기록 보기", width="stretch"):
             st.session_state["entered"] = True
             st.rerun()
-        st.html('<div class="pp-land"><div class="proof"><span>시나리오 14건 회귀 검사 42/42</span>'
+        st.html('<div class="pp-land"><div class="proof"><span>회귀 시나리오 14건으로 판단 확인</span>'
                 '<span>보내기 전 수신처·파일 확인</span><span>외부 행동은 모두 승인 후</span></div></div>')
     with right:
         st.html(f'<div class="pp-land"><div class="mascot" style="max-width:280px;margin:0 auto">{mascot}</div></div>')
     st.html('<div class="pp-land"><div class="steps">'
             '<div><span class="n">01 메일을 읽어요</span><h3>받은 메일·공고 정리</h3><p>채용 메일과 공고를 읽고 같은 원문은 미리 걸러요.</p></div>'
             '<div><span class="n">02 거꾸로 계산해요</span><h3>마감일 역산·알림 제외 규칙</h3><p>중복·쿨다운·일정·주간 여력을 코드로 확인해요.</p></div>'
-            '<div><span class="n">03 승인을 받아요</span><h3>초안과 함께 한 번에</h3><p>회신·일정 등록·지원서 제출은 누르기 전까지 보내지 않아요.</p></div>'
+            '<div><span class="n">03 승인을 받아요</span><h3>초안과 함께 한 번에</h3><p>회신·일정 등록은 누르기 전까지 보내지 않고, 지원서는 초안까지만 준비해요.</p></div>'
             '</div></div>')
 
 
@@ -352,6 +357,20 @@ with st.sidebar:
                                help="원인을 고치지 않았으면 같은 오류가 날 수 있어요."):
                     arrive(be, eid, saved=True)
                     st.rerun()
+    if be.mode != "demo" and be.unapplied_jobs():   # CPA-125: 사용자가 직접 지원한 공고를 기록
+        st.divider()
+        st.markdown("### 지원할 공고")
+        st.caption("지원서를 직접 냈으면 기록해 주세요. 지원 수·페이스와 이후 전형 메일 처리에 쓰여요.")
+        for j in be.unapplied_jobs()[:8]:
+            due = f' · 마감 {j["deadline"].strftime("%m/%d")}' if j["deadline"] else " · 상시"
+            st.caption(f'{j["title"]}{due}')
+            if st.button("지원 완료로 기록", key=f'ap-{j["slug"]}-{j["job_id"]}', width="stretch"):
+                try:
+                    be.mark_applied(j["slug"], j["job_id"])
+                    notes().insert(0, f'✅ 지원 완료 기록: {j["title"]}')
+                except ValueError as e:
+                    st.warning(str(e))
+                st.rerun()
     if be.mode != "demo":
         for eid in be.undecided():
             subj = subject_of(be.meta(eid)) or eid
@@ -424,7 +443,7 @@ with tab_ap:
         meta = be.meta(eid)
         with st.container(border=True):
             drafts = be.drafts(eid)
-            card, used = approval_html(meta, reqs, drafts)
+            card, used = approval_html(meta, reqs, drafts, p.get("why"))
             st.html(card)   # 초안은 여기서 고치지 않는다(카드 뒤 초안이 바뀌면 executor 가 실행을 멈춤)
             for name, text in drafts.items():
                 if name not in used:

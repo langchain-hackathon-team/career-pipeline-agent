@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 프로젝트
 
-2026 LangChain Personal Agent Hackathon 출품작 (제출 마감 2026-12-21 20:00). LangChain Deep Agents 기반 취준 파이프라인 비서: "구직 마감일까지 목표 직무 1곳 합격"에서 역산해 지금 해야 할 지원만 골라 초안과 함께 승인을 요청하고, 나머지에는 침묵한다.
+2026 LangChain Personal Agent Hackathon 출품작 (제출 마감 2026-12-22 20:00, 12/20 공지로 하루 연장). LangChain Deep Agents 기반 취준 파이프라인 비서: "구직 마감일까지 목표 직무 1곳 합격"에서 역산해 지금 해야 할 지원만 골라 초안과 함께 승인을 요청하고, 나머지에는 침묵한다.
 
 ## 명령
 
@@ -33,10 +33,10 @@ inbox 이벤트 → gatekeeper(침묵 규칙) → jd-analyst(핏) / strategist(�
 - `src/rules/` — 정답이 하나인 판단을 LLM 없이 계산하는 결정적 코드. 서브에이전트가 도구로 호출한다. `checks.py`의 `check_duplicate/cooldown/timeline/capacity`가 `GateResult`를 반환, `pace.py`의 `compute_pace`가 목표 역산.
 - `src/rules/schemas.py` — `Decision`(ACT/DEFER/SILENT + rule + evidence 경로) · `GateResult`. **팀 공통 형식**: 바꾸려면 역할 분담 문서를 먼저 고치고 알린다 (판단 결과·workspace 파일·규칙 도구·로그 형식 모두 해당).
 - `src/agent/build.py`(`build_agent`)가 메인 Deep Agent를 만든다(파일시스템·서브에이전트·스킬·메모리·`write_todos` 플래닝·`interrupt_on` 승인·구조화 출력 `Decision`). `session.py`(`start_event`·`resume_event`)가 승인 대기·재개와 판단 로그를, `executor.py`가 승인 뒤 재검증·실행을 맡는다. `replay.py`(`handle_event`·`replay_inbox`)는 같은 원문 사전 차단 → 세션 실행 → 승인 결정 → 정리(보관·실행 기록)를 하고, 실패한 이벤트는 DEFER로 남겨 다음날 다시 본다.
-- `src/agent/profile_builder.py` — 이미 동작하는 유일한 에이전트(CPA-45). 원본 이력서 → `ingest.extract` → `ingest.privacy.mask_pii`(모델에 보내기 전) → read-only Deep Agent(`FilesystemPermission` write deny) → 구조화 출력 `Resume` → **코드가** `ingest.render`로 resume.md·essays.md 저장. 새 에이전트를 만들 때 참고할 패턴.
+- `src/agent/profile_builder.py` — 이력서 변환 에이전트(CPA-45). 원본 이력서 → `ingest.extract` → `ingest.privacy.mask_pii`(모델에 보내기 전) → read-only Deep Agent(`FilesystemPermission` write deny) → 구조화 출력 `Resume` → **코드가** `ingest.render`로 resume.md·essays.md 저장. 새 에이전트를 만들 때 참고할 패턴.
 - 테스트는 실제 모델 대신 `GenericFakeChatModel` 기반 가짜 모델로 배선을 검증한다 (`tests/test_profile_builder.py`).
 
-**회귀 시나리오 E01–E12** (`tests/scenarios/`, 기준일 2026-12-14): 시나리오마다 `inbox/*.md`, 기본 workspace와 달라지는 파일만 담은 `overlay/`, 기대 `expected.json`(Decision). 실행 시 workspace를 임시 폴더로 복사하고 overlay를 덮은 뒤 그 폴더로 에이전트를 만든다. 지원자를 바꾸는 overlay는 `my/resume.md`와 `my/essays.md`를 반드시 함께 둔다.
+**회귀 시나리오 E01–E14** (`tests/scenarios/`, 기준일 2026-12-14): 시나리오마다 `inbox/*.md`, 기본 workspace와 달라지는 파일만 담은 `overlay/`, 기대 `expected.json`(Decision). 실행 시 workspace를 임시 폴더로 복사하고 overlay를 덮은 뒤 그 폴더로 에이전트를 만든다. 지원자를 바꾸는 overlay는 `my/resume.md`와 `my/essays.md`를 반드시 함께 둔다.
 
 **data/** — 가상 지원자 이력서 원본 3건(hwpx/docx/pdf)과 정답지 `expected_resume.json`. `data/generators/*.py`로 재생성.
 

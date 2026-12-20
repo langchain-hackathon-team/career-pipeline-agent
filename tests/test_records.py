@@ -61,7 +61,7 @@ def test_known_job_is_not_registered_again(ws):
 
 
 SCHEDULE = {"status": "OK", "kind": "mail_schedule", "company_slug": "core-works", "job_id": "server",
-            "dates": [{"date": "2026-12-18", "time": "14:00", "meaning": "1차 기술면접", "excerpt": "12월 18일"},
+            "dates": [{"date": "2026-12-18", "time": "14:00", "meaning": "1차 기술면접", "stage": "interview1", "excerpt": "12월 18일"},
                       {"date": "2026-12-16", "time": "", "meaning": "회신 마감", "excerpt": "16일까지"}],
             "summary": "서류 합격, 1차 면접 12/18"}
 
@@ -77,7 +77,7 @@ def test_schedule_mail_moves_stage_forward(ws):
 
 def test_stage_never_goes_back_and_defer_changes_nothing(ws):
     records.update_application("e07", SCHEDULE, {"decision": "ACT"}, TODAY, workspace=ws)
-    test_mail = {**SCHEDULE, "dates": [{"date": "2026-12-20", "meaning": "코딩 테스트", "excerpt": "x"}]}
+    test_mail = {**SCHEDULE, "dates": [{"date": "2026-12-20", "meaning": "코딩 테스트", "stage": "test", "excerpt": "x"}]}
     path = records.update_application("e08", test_mail, {"decision": "ACT"}, TODAY, workspace=ws)
     assert read_frontmatter(path)[0]["stage"] == "interview1"
     before = path.read_text(encoding="utf-8")
@@ -165,4 +165,27 @@ def test_replay_updates_application_and_tags_mail_with_job(ws):
     assert r["updated"] == "companies/core-works/applications/server.md"
     assert read_frontmatter(ws / r["updated"])[0]["stage"] == "interview1"
     assert read_frontmatter(ws / r["archived"])[0]["job_id"] == "server"
+    assert check(ws) == []
+
+
+# ---------- 화면(실제 모드)에서도 같은 기록 (안내서 H1) ----------
+
+def test_after_decision_schedule_mail_updates_stage(ws):
+    out = records.after_decision("e07", SCHEDULE, {"decision": "ACT", "rule": "FIT"}, TODAY, workspace=ws)
+    path = ws / "companies" / "core-works" / "applications" / "server.md"
+    assert out == [path] and read_frontmatter(path)[0]["stage"] == "interview1"
+
+
+def test_after_decision_reject_mail_and_defer(ws):
+    out = records.after_decision("e20", {**SCHEDULE, "kind": "mail_reject", "dates": []},
+                                 {"decision": "SILENT", "rule": "FIT"}, TODAY, workspace=ws)
+    assert read_frontmatter(out[0])[0]["result"] == "rejected"
+    assert records.after_decision("e21", SCHEDULE, {"decision": "DEFER"}, TODAY, workspace=ws) == []
+
+
+def test_after_decision_registers_new_job_and_keeps_inbox(ws):
+    session.save_event("e01", job_event(), "# 공고 본문\n", workspace=ws)
+    out = records.after_decision("e01", NEW_JOB, {"decision": "ACT", "rule": "FIT"}, TODAY, workspace=ws)
+    assert out == [ws / "companies" / "co-e01" / "jobs" / "e01.md"]
+    assert (ws / "inbox" / "e01.md").is_file()   # 화면은 inbox 에서 제목을 읽으므로 옮기지 않는다
     assert check(ws) == []

@@ -69,7 +69,8 @@ class DemoBackend:
             return {"status": "done", "event_id": mail_id, "approvals": [], "decision": self._duplicate(mail_id, same)}
         demo = m["demo"]
         if demo.get("approvals"):
-            self._pending[mail_id] = {"event_id": mail_id, "event": f"inbox/{mail_id}.md", "approvals": demo["approvals"]}
+            self._pending[mail_id] = {"event_id": mail_id, "event": f"inbox/{mail_id}.md", "approvals": demo["approvals"],
+                                      "why": [demo["reason"]] if demo.get("reason") else []}   # 카드 근거 (H3)
             return {"status": "waiting_approval", "event_id": mail_id, "approvals": demo["approvals"], "decision": None}
         dec = self._decide(mail_id)
         return {"status": "done", "event_id": mail_id, "approvals": [], "decision": dec}
@@ -163,6 +164,25 @@ class LocalBackend:
         text = p.read_text(encoding="utf-8")
         return text.split("---\n", 2)[2] if text.startswith("---\n") and text.count("---\n") >= 2 else text
 
+    def unapplied_jobs(self) -> list[dict]:
+        """지원 기록이 아직 없는 열린 공고 (화면의 "지원할 공고", CPA-125)."""
+        from agent import records
+
+        return records.unapplied_jobs(workspace=self.ws)
+
+    def mark_applied(self, slug: str, job_id: str) -> Path:
+        """사용자가 직접 지원한 공고를 기록한다 (CPA-125): applications/<job-id>.md + outbox 에 mark_applied 한 줄.
+        지원 수·페이스·"이미 지원" 판정과, 이후 전형 메일의 단계 갱신이 이 기록을 쓴다."""
+        from agent import executor, records
+
+        if not (self.ws / "companies" / slug / "jobs" / f"{job_id}.md").is_file():
+            raise ValueError(f"공고 파일이 없어요: /companies/{slug}/jobs/{job_id}.md")
+        today = self.today or date.today()
+        path = records.create_application(slug, job_id, today, "지원 완료 (사용자가 직접 지원, 화면에서 기록)", workspace=self.ws)
+        executor._outbox(self.ws, {"action": "mark_applied", "job_path": f"companies/{slug}/jobs/{job_id}.md",
+                                   "date": today.isoformat()})
+        return path
+
     def arrive(self, mail_id: str) -> dict:
         """데모 메일 하나를 inbox 에 넣고(메일 워커 흉내) 에이전트를 돌린다."""
         self.save(mail_id)
@@ -213,14 +233,30 @@ class LocalBackend:
         기록 뒤에 승인 대기가 아닌 체크포인트 thread를 지운다(CPA-91)."""
         from agent.replay import prune, record_trace
 
+        trace = None
         try:
-            record_trace(event_id, res, workspace=self.ws,
-                         agent_factory=self.kw.get("agent_factory", self.s.default_agent_factory),
-                         checkpointer=self.kw.get("checkpointer"))
+            trace = record_trace(event_id, res, workspace=self.ws,
+                                 agent_factory=self.kw.get("agent_factory", self.s.default_agent_factory),
+                                 checkpointer=self.kw.get("checkpointer"))
         except Exception:  # noqa: BLE001 — 기록 실패로 판단·승인 흐름을 멈추지 않는다
             pass
+        self._after_decision(event_id, res, trace)
         prune(self.ws, self.kw.get("checkpointer"))   # CPA-91: after record_trace, keep only pending threads
         return res
+
+    def _after_decision(self, event_id: str, res: dict, trace: Any) -> None:
+        """판단이 끝났으면 재생과 같게 지원 단계를 갱신하고 새 공고를 등록한다 (안내서 H1). 승인 대기 중에는 하지 않는다.
+        facts 는 실행 기록(intake 결과), 사전 판정으로 끝났으면 결과에 실린 것을 쓴다."""
+        from agent import records
+
+        decision = res.get("decision") or {}
+        facts = (getattr(trace, "facts", None) if trace else None) or res.get("facts")
+        if res.get("status") != "done" or not facts or not decision.get("decision"):
+            return
+        try:
+            records.after_decision(event_id, facts, decision, self.today or date.today(), workspace=self.ws)
+        except Exception:  # noqa: BLE001 — 기록 실패로 판단·승인 흐름을 멈추지 않는다
+            pass
 
     def run_trace(self, event_id: str) -> str | None:
         return _read(self.ws / "logs" / "runs" / f"{event_id}.md")
@@ -264,6 +300,19 @@ def resolve_today(text: Any, default: str) -> tuple[str, bool]:
         return date.fromisoformat(str(text if text is not None else "").strip()).isoformat(), True
     except ValueError:
         return date.fromisoformat(default).isoformat(), False
+
+
+def arrival_note(r: dict | None, subject: str) -> str | None:
+    """메일 도착 뒤 알림 목록에 넣을 줄 (CPA-124). 승인 요청과, 승인할 것 없이 ACT로 끝난 결과(합격·불합격 같은 알림 전용).
+    SILENT·DEFER 는 알리지 않는다(알림 제외 내역에만)."""
+    if not r:
+        return None
+    if r.get("status") == "waiting_approval":
+        return f"🔔 승인 요청: {subject}"
+    if r.get("status") == "done" and (r.get("decision") or {}).get("decision") == "ACT":
+        reason = ((r.get("decision") or {}).get("reason") or "").strip()
+        return f"📬 알림: {subject}" + (f" · {reason[:80]}" if reason else "")
+    return None
 
 
 def approval_text(a: dict) -> str:

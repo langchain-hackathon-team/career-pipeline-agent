@@ -194,6 +194,63 @@ def _result(status: str, pend: dict, state: dict | None, approvals: list[dict], 
             "approvals": approvals, "decision": decision if status == "done" else None, "history": pend["history"]}
 
 
+def _task_reports(state: dict | None) -> list[dict]:
+    """이번 실행에서 서브에이전트(task)가 돌려준 보고서(JSON) 목록, 순서대로."""
+    out = []
+    for m in (state or {}).get("messages") or []:
+        if getattr(m, "type", None) != "tool" or getattr(m, "name", None) != "task":
+            continue
+        try:
+            report = json.loads(m.content if isinstance(m.content, str) else "")
+        except (TypeError, ValueError):
+            continue
+        if isinstance(report, dict):
+            out.append(report)
+    return out
+
+
+CARD_REASONS_MAX = 5
+
+
+def card_slots(state: dict | None) -> dict | None:
+    """승인 대기 카드의 회신 초안에 들어간 대체 일시와 그 회사 slug (안내서 M4: 발송 직전 재검증용).
+    마지막 writer 보고서의 slots, 회사는 intake 보고서의 company_slug. 대체 일시가 없으면 None."""
+    reports = _task_reports(state)
+    slots = next((r["slots"] for r in reversed(reports) if r.get("draft_paths") and r.get("slots")), None)
+    if not slots:
+        return None
+    company = next((r.get("company_slug") or "" for r in reports if "company_slug" in r), "")
+    return {"slots": [{k: s.get(k) for k in ("date", "start", "end")} for s in slots], "company": company}
+
+
+def card_reasons(state: dict | None) -> list[str]:
+    """승인 카드의 "이렇게 판단했어요" 줄 (H3, CPA-40 4절: 카드에 근거). 서브에이전트 보고서에 이미 있는 값만 옮긴다(LLM 없음).
+    합격 확률·% 표현은 넣지 않는다(CPA-39). 보고서가 없으면 빈 목록."""
+    lines: list[str] = []
+    for r in _task_reports(state):
+        if "checks" in r:                                   # GateReport: 통과한 전형 기간·여력 계산
+            for c in r.get("checks") or []:
+                if isinstance(c, dict) and not c.get("blocked") and c.get("reason"):
+                    if c.get("rule") == "TIMELINE":
+                        lines.append(f"전형 기간: {c['reason']}")
+                    elif c.get("rule") == "CAPACITY":
+                        lines.append(f"이번 주 여력: {c['reason']}")
+        elif "score" in r and "items" in r:                 # FitReport
+            missing = [str(x) for x in (r.get("missing") or [])][:3]
+            lines.append(f"적합도 {r.get('score', 0)}점" + (f" · 부족: {', '.join(missing)}" if missing else ""))
+        elif "verdict" in r and "pace_verdict" in r:        # StrategyReport
+            if r.get("advice"):
+                lines.append(f"지원 페이스: {r['advice']}")
+        elif "draft_paths" in r:                            # DraftReport: 일정 조율 대체 일시
+            slots = [s for s in r.get("slots") or [] if isinstance(s, dict)]
+            if slots:
+                lines.append("대체 일시: " + " / ".join(
+                    f"{s.get('date', '')} {s.get('start', '')}–{s.get('end', '')}" + (f" ({s['why']})" if s.get("why") else "")
+                    for s in slots))
+    lines = [l for l in dict.fromkeys(lines) if "%" not in l]
+    return lines[:CARD_REASONS_MAX]
+
+
 def _timeline_reason(state: dict | None) -> str | None:
     """이번 실행의 gatekeeper 보고서에서 통과한 check_timeline 사유. 없으면 None."""
     for m in (state or {}).get("messages") or []:
@@ -307,6 +364,8 @@ def _step(workspace: Path, agent, cfg: dict, pend: dict, state: dict) -> dict:
         pend["approvals"] = approvals
         # 승인 카드를 띄우는 시점의 초안 해시. 승인 뒤 초안이 바뀌면 실행을 거부한다 (CPA-30 executor)
         pend["snapshots"] = executor.snapshot(pend["event_id"], approvals, workspace)
+        pend["why"] = card_reasons(state)   # 카드의 "이렇게 판단했어요" (H3)
+        pend["slots"] = card_slots(state)   # 발송 직전 대체 일시 재검증 (M4)
         _write_atomic(pp, json.dumps(pend, ensure_ascii=False, indent=1, default=str))
         return _result("waiting_approval", pend, state, approvals)
     pp.unlink(missing_ok=True)
@@ -472,6 +531,7 @@ def _resume(event_id: str, decisions: dict[int, dict], workspace: Path, agent_fa
     # 재개 직전 재검증 + 모의 실행 (CPA-30). 재검증 실패는 reject로 바뀌어 돌아오고, 사람 거절은 my/rejections.md에 기록된다
     human = hitl
     hitl, results = executor.apply(event_id, reqs, hitl, workspace=Path(workspace), snapshots=pend.get("snapshots"),
+                                    slots=pend.get("slots"),
                                     today=date.fromisoformat(pend["today"]) if pend.get("today") else None)
     pend["history"].append([{"name": r["name"], **h, "result": res["status"]} for r, h, res in zip(reqs, hitl, results)])
     _log_approvals(Path(workspace), pend, reqs, human, results)

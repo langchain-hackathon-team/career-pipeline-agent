@@ -55,8 +55,9 @@ CPA-39에 따라 실제 채용 사이트 크롤링은 하지 않습니다. 공�
 
 `company, position, deadline, status(open/closed_early), expected_process_weeks(min,max), estimated_prep_hours, company_reapply_policy_months`
 
+- "스케줄러" 단계(S2 2-3, S4 4-2, S5 5-1·5-3)는 제품 기능이 아닙니다. 지금은 정해진 시각에 스스로 깨어나는 기능이 없어서, 평가에서는 재검토(`revisit_due`)를 다시 돌리거나 알림 파일을 inbox에 직접 넣어 재현합니다.
 - 전형 기간 판단은 **(가정)** `expected_process_weeks`의 **상한(max)** 기준으로 합니다. 범위가 목표일에 걸치는 경계 사례는 팀 확정이 필요합니다.
-- "막판" 기준은 **(가정)** 구직 경과율 75% 이상(68일차 이후)입니다. CPA-40은 "막판, 진행 전형 0~1건"만 정했습니다.
+- "막판"(전략 전환을 제안할 수 있는 시점) 기준은 strategist 스킬(`workspace/skills/pace-strategy/SKILL.md`)과 같은 **구직 경과율 약 50% 이상**(45일차 이후), 진행 중 전형 0~1건입니다. 경과율 45~55%는 경계로 봅니다. S3 설정 A(82%)는 기준을 넉넉히 넘고, 설정 B(22%)는 넉넉히 못 미칩니다.
 
 ### 0-4. 평가자에게 주는 자료
 
@@ -598,7 +599,7 @@ python -m evals run L1H -k 1 --no-judge --env .env       # 두 달치 이력에�
 
 1. 주간 지원 한도 기본값 (이 문서는 주 3건)
 2. 전형 기간 범위의 상한/하한 중 무엇으로 TIMELINE을 판단할지 (이 문서는 상한)
-3. "막판" 경과율 기준 (이 문서는 75%)
+3. ~~"막판" 경과율 기준~~ → 확정: 스킬과 같은 약 50%(45~55%는 경계)
 4. 준비 시간 부족(S1 P2)을 TIMELINE에 포함할지, PREP_INFEASIBLE을 새로 둘지
 5. 쿨타임이 구직 기간 중 풀리는 경우(S4 4-3) SILENT vs DEFER
 6. 전략 전환(S3 3-1)의 reasonCode
