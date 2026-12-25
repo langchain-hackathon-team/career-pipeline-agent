@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 580" width="1600" height="580" font-family="Pretendard, 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif"><defs><marker id="k" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#111"/></marker><marker id="g" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#9A9C92"/></marker></defs><rect width="1600" height="580" fill="#fff"/><rect x="346" y="22" width="912" height="154" rx="16" fill="#FAFBF7" stroke="#C9CCBF" stroke-width="1.5"/>
+<text x="362" y="48" font-size="15" font-weight="700" text-anchor="start" fill="#444">① 사전 판정 — 메인 에이전트를 부르기 전에 끝낼 수 있는 것부터 거른다</text>
+<rect x="58" y="66" width="256" height="92" rx="11" fill="#fff" stroke="#A5A89C" stroke-width="1.8"/>
+<text x="186.0" y="98.0" font-size="19" font-weight="700" text-anchor="middle" fill="#111">이벤트 도착</text>
+<text x="186.0" y="123.0" font-size="14" font-weight="400" text-anchor="middle" fill="#333">inbox/&lt;id&gt;.md</text>
+<text x="186.0" y="144.0" font-size="14" font-weight="400" text-anchor="middle" fill="#333">공고 · 전형 메일</text>
+<rect x="366" y="66" width="256" height="92" rx="11" fill="#E9EBF2" stroke="#5B6B86" stroke-width="2"/>
+<text x="494.0" y="98.0" font-size="19" font-weight="700" text-anchor="middle" fill="#111">원문 확인</text>
+<text x="494.0" y="123.0" font-size="14" font-weight="400" text-anchor="middle" fill="#333">처리한 원문 해시와 비교</text>
+<text x="494.0" y="144.0" font-size="14" font-weight="400" text-anchor="middle" fill="#333">이미 지원 · 마감된 공고인지</text>
+<rect x="674" y="66" width="256" height="92" rx="11" fill="#fff" stroke="#111" stroke-width="2"/>
+<text x="802.0" y="98.0" font-size="19" font-weight="700" text-anchor="middle" fill="#111">사실 추출 (intake 1회)</text>
+<text x="802.0" y="123.0" font-size="14" font-weight="400" text-anchor="middle" fill="#333">회사 · 마감 · 전형 기간만 추림</text>
+<text x="802.0" y="144.0" font-size="14" font-weight="400" text-anchor="middle" fill="#333">외부 행동 도구 없음</text>
+<rect x="982" y="66" width="256" height="92" rx="11" fill="#E9EBF2" stroke="#5B6B86" stroke-width="2"/>
+<text x="1110.0" y="98.0" font-size="19" font-weight="700" text-anchor="middle" fill="#111">알림 제외 규칙</text>
+<text x="1110.0" y="123.0" font-size="14" font-weight="400" text-anchor="middle" fill="#333">거절 · 쿨타임 · 전형 기간</text>
+<text x="1110.0" y="144.0" font-size="14" font-weight="400" text-anchor="middle" fill="#333">준비 시간 · 이번 주 여력</text>
+<rect x="1290" y="66" width="256" height="92" rx="11" fill="#F4F5F0" stroke="#A5A89C" stroke-width="1.8" stroke-dasharray="7 5"/>
+<text x="1418.0" y="98.0" font-size="19" font-weight="700" text-anchor="middle" fill="#111">SILENT · DEFER</text>
+<text x="1418.0" y="123.0" font-size="14" font-weight="400" text-anchor="middle" fill="#333">메인 에이전트를 부르지 않음</text>
+<text x="1418.0" y="144.0" font-size="14" font-weight="400" text-anchor="middle" fill="#333">사유와 근거만 기록</text>
+<rect x="366" y="214" width="256" height="66" rx="11" fill="#F4F5F0" stroke="#A5A89C" stroke-width="1.8" stroke-dasharray="7 5"/>
+<text x="494.0" y="243.5" font-size="19" font-weight="700" text-anchor="middle" fill="#111">SILENT</text>
+<text x="494.0" y="268.5" font-size="14" font-weight="400" text-anchor="middle" fill="#333">DUPLICATE · CLOSED, 모델 호출 없음</text>
+<line x1="314" y1="112.0" x2="361" y2="112.0" stroke="#111" stroke-width="2.2" marker-end="url(#k)"/>
+<line x1="622" y1="112.0" x2="669" y2="112.0" stroke="#111" stroke-width="2.2" marker-end="url(#k)"/>
+<line x1="930" y1="112.0" x2="977" y2="112.0" stroke="#111" stroke-width="2.2" marker-end="url(#k)"/>
+<line x1="1238" y1="112.0" x2="1285" y2="112.0" stroke="#9A9C92" stroke-width="2.2" marker-end="url(#g)" stroke-dasharray="7 5"/>
+<text x="1275" y="100.0" font-size="14" font-weight="700" text-anchor="middle" fill="#111">막힘</text>
+<line x1="494.0" y1="158" x2="494.0" y2="209" stroke="#9A9C92" stroke-width="2.2" marker-end="url(#g)" stroke-dasharray="7 5"/>
+<text x="506.0" y="200" font-size="14" font-weight="700" text-anchor="start" fill="#111">해당</text>
+<line x1="1110.0" y1="158" x2="1110.0" y2="317" stroke="#111" stroke-width="2.2" marker-end="url(#k)"/>
+<text x="1122.0" y="252" font-size="14" font-weight="700" text-anchor="start" fill="#111">통과 또는 정보 부족</text>
+<rect x="982" y="322" width="256" height="92" rx="11" fill="#fff" stroke="#111" stroke-width="2"/>
+<text x="1110.0" y="354.0" font-size="19" font-weight="700" text-anchor="middle" fill="#111">②③ 메인: 계획 · 재확인</text>
+<text x="1110.0" y="379.0" font-size="14" font-weight="400" text-anchor="middle" fill="#333">write_todos로 계획</text>
+<text x="1110.0" y="400.0" font-size="14" font-weight="400" text-anchor="middle" fill="#333">intake · gatekeeper로 규칙 재확인</text>
+<rect x="1290" y="322" width="256" height="92" rx="11" fill="#F4F5F0" stroke="#A5A89C" stroke-width="1.8" stroke-dasharray="7 5"/>
+<text x="1418.0" y="354.0" font-size="19" font-weight="700" text-anchor="middle" fill="#111">SILENT · DEFER</text>
+<text x="1418.0" y="379.0" font-size="14" font-weight="400" text-anchor="middle" fill="#333">직무 다름 · 변경 없음 · 근거 부족</text>
+<text x="1418.0" y="400.0" font-size="14" font-weight="400" text-anchor="middle" fill="#333">사유와 근거만 기록</text>
+<rect x="674" y="310" width="256" height="116" rx="11" fill="#fff" stroke="#111" stroke-width="2"/>
+<text x="802.0" y="343.5" font-size="19" font-weight="700" text-anchor="middle" fill="#111">④ 분석 · 초안</text>
+<text x="802.0" y="368.5" font-size="14" font-weight="400" text-anchor="middle" fill="#333">jd-analyst: 요건 핏</text>
+<text x="802.0" y="389.5" font-size="14" font-weight="400" text-anchor="middle" fill="#333">strategist: 페이스 · 전략 전환</text>
+<text x="802.0" y="410.5" font-size="14" font-weight="400" text-anchor="middle" fill="#333">writer: /drafts/ 에만 씀</text>
+<rect x="366" y="322" width="256" height="92" rx="11" fill="#C5FF4A" stroke="#111" stroke-width="2.5"/>
+<text x="494.0" y="354.0" font-size="19" font-weight="700" text-anchor="middle" fill="#111">⑤ 승인 카드</text>
+<text x="494.0" y="379.0" font-size="14" font-weight="400" text-anchor="middle" fill="#333">interrupt_on 으로 멈춤</text>
+<text x="494.0" y="400.0" font-size="14" font-weight="400" text-anchor="middle" fill="#333">승인 · 수정 후 승인 · 거절</text>
+<rect x="58" y="322" width="256" height="92" rx="11" fill="#E9EBF2" stroke="#5B6B86" stroke-width="2"/>
+<text x="186.0" y="354.0" font-size="19" font-weight="700" text-anchor="middle" fill="#111">실행 직전 재검증 → 실행</text>
+<text x="186.0" y="379.0" font-size="14" font-weight="400" text-anchor="middle" fill="#333">수신자 · 초안 변경 · 일정 중복</text>
+<text x="186.0" y="400.0" font-size="14" font-weight="400" text-anchor="middle" fill="#333">하나라도 틀리면 실행 안 함</text>
+<line x1="1238" y1="368.0" x2="1285" y2="368.0" stroke="#9A9C92" stroke-width="2.2" marker-end="url(#g)" stroke-dasharray="7 5"/>
+<text x="1275" y="356.0" font-size="14" font-weight="700" text-anchor="middle" fill="#111">제외</text>
+<line x1="982" y1="368.0" x2="935" y2="368.0" stroke="#111" stroke-width="2.2" marker-end="url(#k)"/>
+<line x1="674" y1="368.0" x2="627" y2="368.0" stroke="#111" stroke-width="2.2" marker-end="url(#k)"/>
+<line x1="366" y1="368.0" x2="319" y2="368.0" stroke="#111" stroke-width="2.2" marker-end="url(#k)"/>
+<text x="340" y="356.0" font-size="14" font-weight="700" text-anchor="middle" fill="#111">승인</text>
+<rect x="58" y="472" width="256" height="72" rx="11" fill="#fff" stroke="#A5A89C" stroke-width="1.8"/>
+<text x="186.0" y="504.5" font-size="19" font-weight="700" text-anchor="middle" fill="#111">판단 로그 Decision</text>
+<text x="186.0" y="529.5" font-size="14" font-weight="400" text-anchor="middle" fill="#333">ACT · DEFER · SILENT + 근거 경로</text>
+<rect x="366" y="472" width="256" height="72" rx="11" fill="#F4F5F0" stroke="#A5A89C" stroke-width="1.8" stroke-dasharray="7 5"/>
+<text x="494.0" y="504.5" font-size="19" font-weight="700" text-anchor="middle" fill="#111">거절: 실행 안 함</text>
+<text x="494.0" y="529.5" font-size="14" font-weight="400" text-anchor="middle" fill="#333">거절 기록 → 다시 제안 안 함</text>
+<line x1="186.0" y1="414" x2="186.0" y2="467" stroke="#111" stroke-width="2.2" marker-end="url(#k)"/>
+<line x1="494.0" y1="414" x2="494.0" y2="467" stroke="#9A9C92" stroke-width="2.2" marker-end="url(#g)" stroke-dasharray="7 5"/>
+<text x="506.0" y="448" font-size="14" font-weight="700" text-anchor="start" fill="#111">거절</text>
+<line x1="366" y1="508" x2="319" y2="508" stroke="#9A9C92" stroke-width="2.2" marker-end="url(#g)" stroke-dasharray="7 5"/>
+<rect x="674" y="476" width="26" height="19" rx="5" fill="#E9EBF2" stroke="#5B6B86" stroke-width="2"/>
+<text x="711" y="491" font-size="14" font-weight="400" text-anchor="start" fill="#111">코드 (LLM 없이, 같은 입력 → 같은 결과)</text>
+<rect x="1040" y="476" width="26" height="19" rx="5" fill="#C5FF4A" stroke="#111" stroke-width="2"/>
+<text x="1077" y="491" font-size="14" font-weight="400" text-anchor="start" fill="#111">사람 (사용자 승인)</text>
+<rect x="674" y="508" width="26" height="19" rx="5" fill="#fff" stroke="#111" stroke-width="2"/>
+<text x="711" y="523" font-size="14" font-weight="400" text-anchor="start" fill="#111">에이전트 (Deep Agents 메인 · 서브에이전트)</text>
+<rect x="1040" y="508" width="26" height="19" rx="5" fill="#F4F5F0" stroke="#A5A89C" stroke-width="2" stroke-dasharray="5 4"/>
+<text x="1077" y="523" font-size="14" font-weight="400" text-anchor="start" fill="#111">알리지 않거나 실행하지 않고 끝남</text>
+<text x="674" y="558" font-size="14" font-weight="400" text-anchor="start" fill="#111">모든 결과는 판단 로그(logs/decisions.jsonl)에 사유 코드 · 근거 경로와 함께 남습니다.</text></svg>
