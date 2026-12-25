@@ -31,14 +31,10 @@ def test_source_only_and_decisions():
 def test_demo_editor(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     from streamlit.testing.v1 import AppTest
-    monkeypatch.syspath_prepend(str(ROOT / "app"))
-    at = AppTest.from_string("""
-from backend import DemoBackend
-from resume_panel import resume_panel
-be = DemoBackend()
-be.arrive("demo-e01")
-resume_panel(be, "demo-e01")
-""", default_timeout=30).run()
+    at = AppTest.from_file(str(ROOT / "app/streamlit_app.py"), default_timeout=30)
+    at.session_state["entered"] = True
+    at.run()
+    next(b for b in at.button if b.label == "남은 메일 전부 도착").click().run()
     at.checkbox(key="resume-demo-demo-e01").check().run()
     assert not at.exception and at.multiselect[0].value
     next(b for b in at.selectbox if b.label == "문체").select("기술 중심").run()
@@ -60,26 +56,12 @@ def test_multiword_skill_and_number_order():
 def test_standalone_resume(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     from streamlit.testing.v1 import AppTest
-    monkeypatch.syspath_prepend(str(ROOT / "app"))
-    at = AppTest.from_string("""
-from backend import DemoBackend, subject_of
-from resume_panel import resume_workspace
-resume_workspace(DemoBackend(), set(), subject_of)
-""", default_timeout=30).run()
+    at = AppTest.from_file(str(ROOT / "app/streamlit_app.py"), default_timeout=30).run()
+    next(b for b in at.button if b.label == "이력서 작성").click().run()
     assert not at.exception and at.multiselect[0].value
     assert not any(b.label.startswith("AI로") for b in at.button)
     assert at.get("download_button")
     next(r for r in at.radio if r.label == "반영 방법").set_value("직접 수정").run()
     assert at.text_area and not at.exception
-
-
-def test_submission_ui_without_resume_editor():
-    from streamlit.testing.v1 import AppTest
-    at = AppTest.from_file(str(ROOT / "app/streamlit_app.py"), default_timeout=30).run()
-    assert not at.exception
-    assert [b.label for b in at.button] == ["데모로 시작하기", "판단 기록 보기"]
-    at.button[0].click().run()
-    next(b for b in at.button if b.label == "남은 메일 전부 도착").click().run()
-    assert not at.exception and any(t.label == "받은 메일" for t in at.tabs)
-    assert not any("이력서 작성" in r.options for r in at.radio)
-    assert not any(c.label == "이력서 다듬기" for c in at.checkbox)
+    at.radio(key="page").set_value("오늘의 브리핑").run()
+    assert not at.exception and any(b.label == "남은 메일 전부 도착" for b in at.button)
