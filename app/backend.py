@@ -16,6 +16,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import tempfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -23,6 +25,7 @@ from typing import Any
 DEMO_MAILS: list[dict] = json.loads((Path(__file__).parent / "demo" / "mails.json").read_text(encoding="utf-8"))
 _MAIL = {m["id"]: m for m in DEMO_MAILS}
 DEMO_RUNS = Path(__file__).parent / "demo" / "runs"
+SAMPLE_WORKSPACE = Path(__file__).resolve().parents[1] / "workspace"
 
 
 def _read(path: Path) -> str | None:
@@ -47,6 +50,11 @@ class DemoBackend:
         self._log: list[dict] = []
         self._outbox: list[dict] = []
         self._dup: dict[str, str] = {}   # 같은 원문으로 알림 제외한 메일 → 먼저 온 메일
+        # 브리핑·워크스페이스 화면이 읽고 쓰는 임시 사본. 저장소 workspace/ 는 바꾸지 않는다 (CPA-132)
+        self._tmp = tempfile.TemporaryDirectory(prefix="passport-demo-")
+        self.ws = Path(self._tmp.name)
+        for name in ("my", "companies", "calendar", "skills"):
+            shutil.copytree(SAMPLE_WORKSPACE / name, self.ws / name)
 
     def mails_left(self) -> list[dict]:
         return [m for m in DEMO_MAILS if m["id"] not in self.events]
