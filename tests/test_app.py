@@ -170,15 +170,26 @@ def _entered(at):
     return at
 
 
+def _go(at, page):
+    """위쪽 메뉴에서 화면을 바꾼다 (CPA-132: 탭 → 메뉴)."""
+    at.radio(key="page").set_value(page).run()
+    assert not at.exception
+    return at
+
+
+def _menu(at):
+    return at.radio(key="page").options
+
+
 def test_streamlit_landing_then_briefing():
     from streamlit.testing.v1 import AppTest
 
     at = AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30).run()
     assert not at.exception
     assert any("지원할 곳만 골라" in h.proto.body for h in at.get("html"))
-    assert not at.tabs   # 랜딩에서는 브리핑 탭이 아직 없다
+    assert not [x for x in at.radio if x.key == "page"]   # 랜딩에서는 메뉴가 아직 없다
     next(b for b in at.button if b.label == "데모로 시작하기").click().run()
-    assert not at.exception and any("승인 대기" in t.label for t in at.tabs)
+    assert not at.exception and any("승인 대기" in x for x in _menu(at))
 
 def test_streamlit_demo_renders_and_flows():
     from streamlit.testing.v1 import AppTest
@@ -188,13 +199,14 @@ def test_streamlit_demo_renders_and_flows():
     next(b for b in at.button if b.label == "남은 메일 전부 도착").click().run()
     assert not at.exception
     # E07은 E13과 원문이 같아 중복으로 알림 제외 (CPA-105). E13이 먼저 와서 일정 조율 카드가 보인다: 승인 대기 2(E13·E01), 알림 제외 7
-    assert any("승인 대기 (2)" in t.label for t in at.tabs)
-    assert any("알림 제외 내역 (7)" in t.label for t in at.tabs)
+    assert "승인 대기 (2)" in _menu(at) and "알림 제외 내역 (7)" in _menu(at)
+    next(b for b in at.button if b.label == "검토하고 승인").click().run()   # 브리핑의 급한 승인 → 승인 대기 화면
+    assert at.session_state["page"] == "승인 대기"
     assert [b.label for b in at.button if b.label.endswith("승인하고 보내기")] == [
         "1건 승인하고 보내기", "1건 승인하고 보내기"]
     assert any("대체 일시" in h.proto.body or "조율" in h.proto.body for h in at.get("html"))   # 일정 조율 카드
     next(b for b in at.button if b.label.endswith("승인하고 보내기")).click().run()
-    assert not at.exception and any("승인 대기 (1)" in t.label for t in at.tabs)
+    assert not at.exception and "승인 대기 (1)" in _menu(at)
 
 
 def test_calendar_change_card_and_failed_badge(tmp_path):
@@ -253,7 +265,7 @@ def test_streamlit_silence_filter_and_revisit_badge():
 
     at = _entered(AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30)).run()
     next(b for b in at.button if b.label == "남은 메일 전부 도착").click().run()
-    assert not at.exception
+    _go(at, "알림 제외 내역")
     pills = at.button_group(key="si-filter")
     assert pills.value == "전체"
     pills.set_value("CAPACITY").run()
@@ -266,7 +278,7 @@ def test_streamlit_shows_trace_panel():
 
     at = _entered(AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30)).run()
     next(b for b in at.button if b.label == "남은 메일 전부 도착").click().run()
-    assert not at.exception
+    _go(at, "타임라인")
     assert any(e.label.startswith("🧭 에이전트가 한 일") for e in at.expander)
 
 
@@ -307,14 +319,18 @@ def test_streamlit_home_today_and_rule_help():
     next(b for b in at.button if b.label == "남은 메일 전부 도착").click().run()
     assert not at.exception
     bodies = [h.proto.body for h in at.get("html")]
-    assert any("지금 할 일" in b and "그 밖에 승인 대기 1건" in b for b in bodies)
+    assert any("승인 필요" in b for b in bodies) and any("pp-task" in b and "승인 대기" in b for b in bodies)   # 급한 1건 + 나머지 행
     assert any("알림 제외한 메일 7건" in b for b in bodies)
     assert any(" 외 4건" in b for b in bodies)   # 상위 3개 규칙(각 1건) + 나머지 4건 = 7 (CPA-107)
-    assert any(e.label.startswith("알림 제외 규칙") for e in at.expander)
+    _go(at, "알림 제외 내역")
+    assert any("어떤 메일을 조용히 넘기나요" in h.proto.body for h in at.get("html"))
+    assert len([e for e in at.expander if e.label == "원문 보기"]) == 7
+    bodies = [h.proto.body for h in _go(at, "타임라인").get("html")]
     assert any('title="NO_CHANGE">변경 없음</span>' in b for b in bodies)   # 타임라인 규칙 배지는 한국어(코드는 title)
+    assert any("~" in m.value and "\\~" in m.value for m in at.markdown)   # 실행 기록의 물결표는 취소선이 아님
+    _go(at, "승인 대기")
     draft = [t for t in at.text_input if t.key == "tx-demo-e13-0-draft_path"]
     assert draft and draft[0].disabled and draft[0].value == "/drafts/e13/reply.md"   # 초안 경로는 수정 칸에서 못 바꿈
-    assert any("~" in m.value and "\\~" in m.value for m in at.markdown)   # 실행 기록의 물결표는 취소선이 아님
 
 
 def test_local_backend_lists_needs_attention_mail(local):
@@ -424,7 +440,7 @@ def test_streamlit_demo_reset_clears_state_with_date_key():
     assert not at.exception and any("데모 메일을 모두 받았어요" in c.value for c in at.caption)
     next(b for b in at.button if b.label == "처음부터").click().run()
     assert not at.exception
-    assert any("승인 대기 (0)" in t.label for t in at.tabs)
+    assert "승인 대기 (0)" in _menu(at)
     assert any(s.label == "새로 도착할 메일·공고" for s in at.selectbox)
     assert at.session_state["be-데모-2026-12-14"].pending() == []
 
@@ -449,7 +465,7 @@ def test_streamlit_locks_draft_dir_on_submit_application(tmp_path, monkeypatch):
     at = _entered(AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30))
     at.session_state["mode"] = "실제 에이전트"
     at.run()
-    assert not at.exception
+    _go(at, "승인 대기")
     job = next(t for t in at.text_input if t.key == "tx-demo-e01-0-job_path")
     draft = next(t for t in at.text_input if t.key == "tx-demo-e01-0-draft_dir")
     assert job.label == "공고" and not job.disabled and job.value == "/companies/stella-lab/jobs/backend.md"
@@ -465,6 +481,7 @@ def test_streamlit_approval_card_shows_why():
     assert be.pending()[0]["why"] and "과제 기간" in be.pending()[0]["why"][0]
     at = _entered(AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30)).run()
     next(b for b in at.button if b.label == "메일 도착").click().run()
+    _go(at, "승인 대기")
     assert not at.exception
     assert any("이렇게 판단했어요" in h.proto.body and "과제 기간" in h.proto.body for h in at.get("html"))
 
@@ -516,6 +533,7 @@ def test_demo_recipient_error_and_retry_in_ui():
 
     at = _entered(AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=30)).run()
     next(b for b in at.button if b.label == "메일 도착").click().run()
+    _go(at, "승인 대기")
     key = "tx-demo-e13-0-to"
     sender = at.text_input(key=key).value
     at.text_input(key=key).set_value("qa@demo.example")
@@ -523,7 +541,7 @@ def test_demo_recipient_error_and_retry_in_ui():
     assert not at.exception and any("원래 발신자" in e.value for e in at.error)
     at.text_input(key=key).set_value(sender)
     at.button(key="ed-demo-e13").click().run()
-    assert not at.exception and not at.error and at.tabs[0].label == "승인 대기 (0)"
+    assert not at.exception and not at.error and "승인 대기 (0)" in _menu(at)
 
 
 def test_local_mark_applied_creates_application_and_hides_job(local):

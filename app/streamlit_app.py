@@ -23,7 +23,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from briefing import d_day, day_label, goal_strip, good_jobs, schedule, todo_items  # noqa: E402
 from resume_panel import resume_panel, resume_workspace  # noqa: E402
+from setup_panel import leave_setup, setup_workspace  # noqa: E402
 from backend import (ACTION_LABEL, ARG_LABEL, REJECT_REASONS, RULE_HELP, RULE_LABEL, DemoBackend, LocalBackend,  # noqa: E402
                      action_rows, all_decisions, approval_text, arg_locked, arrival_note, badge_of, error_text, event_id_of, fields_to_decisions,
                      reason_of, resolve_today, result_parts, sender_of, silence_rows, subject_of)
@@ -43,8 +45,9 @@ st.set_page_config(page_title="PassPort · 오늘의 브리핑", page_icon=str(A
 st.logo(str(ASSETS / "passport.svg"), icon_image=str(ASSETS / "passport-mark.svg"), size="large")
 
 # 보여 주기만 하는 카드·배지·표는 아래 pp- 클래스로 st.html 에 그린다(색은 .streamlit/config.toml 테마와 같은 값).
-# Streamlit 내부 요소를 건드리는 규칙은 맨 아래 세 줄뿐이고 모두 글씨색이다: 라임 주 버튼 위 글씨는 검정(라임 위 검은
-# 글씨 규칙), 선택된 탭·칩 글씨도 검정(테마 primary 인 라임 글씨는 흰 바탕에서 안 읽힘). 테두리·밑줄은 라임 그대로.
+# Streamlit 내부 요소를 건드리는 규칙은 맨 아래에 모았다. .st-key-page 는 위쪽 메뉴(라디오)를 내비게이션 바 모양으로 바꾼다:
+# 동그라미를 숨기고 고른 메뉴만 옅은 라임 바탕, 좁은 화면에서는 옆으로 민다. 나머지는 글씨색이다: 라임 주 버튼 위 글씨는 검정(라임 위 검은
+# 글씨 규칙), 여러 개 고르기 태그·선택된 칩 글씨도 검정(테마 primary 인 라임 글씨는 흰 바탕에서 안 읽힘). 테두리·밑줄은 라임 그대로.
 st.html("""<style>
 .pp{--lime:#BBFF00;--black:#10110E;--canvas:#F6F7F3;--muted:#555A50;--line:#DFE2D9;--warning:#895000;--error:#B42318;
   color:var(--black);font-size:16px;line-height:26px}
@@ -64,14 +67,36 @@ st.html("""<style>
 .pp-kv dt{color:var(--muted);font-weight:500}.pp-kv dd{margin:0;font-weight:500;word-break:break-all}
 .pp-draft{background:var(--canvas);border-radius:12px;padding:16px;font-size:15px;line-height:24px;margin-top:12px;white-space:pre-wrap}
 .pp code{font-size:13px;color:var(--black);background:var(--canvas);padding:1px 6px;border-radius:4px}
-.pp-srow{display:grid;grid-template-columns:168px 1fr auto;gap:16px}
+.pp-srow{display:grid;grid-template-columns:minmax(auto,168px) minmax(0,1fr) auto;overflow-wrap:anywhere;gap:16px}
 .pp-srow .lhs{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+@media(max-width:1200px){.pp-srow{grid-template-columns:1fr;gap:8px}.pp-srow .lhs{flex-flow:row wrap;align-items:center}}
 .pp-srow .s{font-weight:700;line-height:22px}
 .pp-srow .r{margin-top:4px}
 .pp-evi{font-size:14px;line-height:20px;color:var(--muted);padding-left:12px;border-left:3px solid var(--line);margin-top:6px}
+.pp-goal{display:grid;grid-template-columns:repeat(4,1fr);border:1px solid var(--line);border-radius:16px;margin:8px 0 16px}
+.pp-goal>div{padding:16px 20px;border-left:1px solid var(--line)}.pp-goal>div:first-child{border-left:0}
+.pp-goal .v{font-size:28px;line-height:36px;font-weight:750;font-variant-numeric:tabular-nums}
+.pp-bar{height:6px;border-radius:3px;background:var(--line);margin:4px 0}.pp-bar i{display:block;height:6px;border-radius:3px;background:var(--black)}
+.pp-task{display:grid;grid-template-columns:1.3fr 104px 1.5fr;gap:16px;padding:12px 0;border-top:1px solid var(--line)}
+.pp-task:first-child{border-top:0}.pp-task p{font-size:14px;line-height:20px}
+.pp-sched{display:grid;grid-template-columns:48px 1fr;gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+.pp-sched:first-child{border-top:0}.pp-sched b{line-height:22px}
+.pp-sched .d{height:48px;border-radius:10px;background:var(--canvas);text-align:center;font-weight:700;line-height:20px;padding-top:4px}
+.pp-sched .d small{display:block;font-size:12px;line-height:16px;font-weight:500;color:var(--muted)}
+@media(max-width:800px){.pp-goal{grid-template-columns:1fr 1fr}.pp-goal>div:nth-child(3){border-left:0}
+  .pp-goal>div:nth-child(n+3){border-top:1px solid var(--line)}.pp-task,.pp-srow{grid-template-columns:1fr;gap:4px}}
 .stButton button[kind="primary"] p,.stButton button[kind="primary"]{color:#10110E}
-[data-testid="stTab"][aria-selected="true"] p{color:#10110E}
+[data-testid="stMultiSelect"] [data-tag],[data-testid="stMultiSelect"] [data-tag] *{color:#10110E}
 button[data-variant="pills"][aria-checked="true"] p{color:#10110E}
+.st-key-page,.st-key-page .stRadio{width:100%!important;max-width:100%}
+.st-key-page [role="radiogroup"]{position:relative;flex-wrap:wrap;gap:4px;padding:3px}
+@media(max-width:640px){.st-key-page [role="radiogroup"]{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}}
+.st-key-page [data-testid="stRadioOption"]{position:relative;padding:10px 16px;border-radius:12px;white-space:nowrap;cursor:pointer}
+.st-key-page [data-testid="stRadioOption"]>div>div:first-child{display:none}
+.st-key-page [data-testid="stRadioOption"] p{font-size:16px;line-height:24px;font-weight:600;color:#10110E;white-space:nowrap}
+.st-key-page [data-testid="stRadioOption"]:hover{background:#F6F7F3}
+.st-key-page [data-testid="stRadioOption"][data-selected="true"]{background:#EEFFC2}
+.st-key-page [data-testid="stRadioOption"][data-focus-visible]{outline:2px solid #10110E}
 </style>""")
 
 
@@ -296,7 +321,7 @@ def show_landing() -> None:
             st.session_state.update(entered=True, mode="데모", page="이력서 작성")
             st.rerun()
         if b2.button("판단 기록 보기", width="stretch"):
-            st.session_state["entered"] = True
+            st.session_state.update(entered=True, page="타임라인")
             st.rerun()
         st.html('<div class="pp-land"><div class="proof"><span>회귀 시나리오 14건으로 판단 확인</span>'
                 '<span>보내기 전 수신처·파일 확인</span><span>외부 행동은 모두 승인 후</span></div></div>')
@@ -389,64 +414,131 @@ with st.sidebar:
                 arrive(be, eid, saved=True)
                 st.rerun()
     if be.mode == "demo" and st.button("처음부터", width="stretch"):
-        for k in [k for k in st.session_state if str(k).startswith(("be-데모-", "resume-demo-", "preferred-style-demo"))]:
+        for k in [k for k in st.session_state if str(k).startswith(("be-데모-", "resume-demo-", "preferred-style-demo", "setup-demo"))]:
             st.session_state.pop(k, None)
         st.session_state.pop("notes-데모", None)
         st.rerun()
 
 show_flash()
-page = st.radio("작업 선택", ["오늘의 브리핑", "이력서 작성"], key="page", horizontal=True,
-                label_visibility="collapsed")
 log = be.decisions()
 seen = {event_id_of(r) for r in log} | {p["event_id"] for p in be.pending()}
-if page == "이력서 작성":
-    resume_workspace(be, seen, subject_of)
-    st.stop()
-st.caption(f"기준일 {today_iso} · 구직 마감일에서 거꾸로 계산해 지금 할 일만 승인을 요청해요")
-st.title("오늘의 브리핑")
-
 quiet = silence_rows(log)
+PAGES = ["오늘의 브리핑", "승인 대기", "타임라인", "알림 제외 내역", "받은 메일", "이력서 작성", "워크스페이스"]
+page_counts = {"승인 대기": len(be.pending()), "알림 제외 내역": len(quiet)}
+page = st.radio("작업 선택", PAGES, key="page", horizontal=True, label_visibility="collapsed",
+                format_func=lambda p: f"{p} ({page_counts[p]})" if p in page_counts else p)
 
 
-def today_html(pend: list[dict], quiet: list[dict], log: list[dict]) -> tuple[str, str]:
-    """홈 '오늘' 2:1. 왼쪽은 가장 먼저 볼 승인 1건, 오른쪽은 넣은 일정과 알림 제외한 메일 요약."""
-    if pend:
-        p = pend[0]
-        acts = "".join(f'<li>{esc(ACTION_LABEL.get(a["name"], a["name"]))}</li>' for a in p["approvals"])
-        more = f'<p class="meta" style="margin-top:8px">그 밖에 승인 대기 {len(pend) - 1}건</p>' if len(pend) > 1 else ""
-        left = (f'<div class="pp pp-today"><div class="row"><span class="pp-badge b-act">지금 할 일</span></div>'
-                f'<h3>{esc(subject_of(be.meta(p["event_id"])))}</h3><p class="meta">{esc(sender_of(be.meta(p["event_id"])))}</p>'
-                f'<ul style="margin:8px 0 0 18px">{acts}</ul>'
-                f'<p class="meta" style="margin-top:8px">아래 \'승인 대기\'에서 내용을 보고 승인해 주세요.</p>{more}</div>')
-    else:
-        left = ('<div class="pp pp-today"><div class="row"><span class="pp-badge b-silent">지금 할 일 없음</span></div>'
-                '<h3>승인할 일이 없어요</h3><p class="meta">할 일이 생기면 그때만 알려 드릴게요.</p></div>')
-    cal = [r for r in log if r.get("kind") == "approval" and r.get("action") == "add_calendar_event" and r.get("result") == "executed"]
-    sched = "".join(f'<li>{esc((r.get("args") or {}).get("date", ""))} {esc((r.get("args") or {}).get("title", ""))}</li>'
-                    for r in cal[-3:])
+def go(name: str) -> None:
+    """버튼의 on_click 에서만 부른다(메뉴를 그린 뒤에는 page 를 바꿀 수 없다)."""
+    st.session_state["page"] = name
+
+
+# ---------------- 오늘의 브리핑 (레이아웃 제안 (b), CPA-132) ----------------
+def rule_counts(rows: list[dict]) -> str:
     counts: dict[str, int] = {}
-    for r in quiet:
+    for r in rows:
         counts[r.get("rule") or ""] = counts.get(r.get("rule") or "", 0) + 1
     ranked = sorted(counts.items(), key=lambda kv: -kv[1])
-    top = " · ".join(f"{RULE_LABEL.get(k, k)} {n}" for k, n in ranked[:3])
-    rest = sum(n for _, n in ranked[3:])
-    top += f" 외 {rest}건" if rest else ""   # 합계가 위 건수와 맞게 (CPA-107)
-    sched = f'<ul style="margin:4px 0 12px 18px">{sched}</ul>' if sched else '<p class="meta" style="margin-bottom:12px">아직 넣은 일정이 없어요</p>'
-    right = (f'<div class="pp pp-today"><b>넣은 일정</b>{sched}'
-             f'<b>알림 제외한 메일 {len(quiet)}건</b><p class="meta">{esc(top) or "아직 없어요"}</p></div>')
-    return left, right
+    rest = sum(n for _, n in ranked[3:])   # 합계가 건수와 맞게 (CPA-107)
+    return " · ".join(f"{RULE_LABEL.get(k, k)} {n}" for k, n in ranked[:3]) + (f" 외 {rest}건" if rest else "")
 
 
-left_html, right_html = today_html(be.pending(), quiet, log)
-c_today, c_side = st.columns([2, 1])
-with c_today.container(border=True):
-    st.html(left_html)
-with c_side.container(border=True):
-    st.html(right_html)
-tab_ap, tab_tl, tab_si, tab_in = st.tabs([f"승인 대기 ({len(be.pending())})", "타임라인", f"알림 제외 내역 ({len(quiet)})", "받은 메일"])
+def goal_html(g: dict, today: date) -> str:
+    width = min(100, round(100 * g["load"] / g["cap"]))
+    cells = [("구직 마감", d_day(g["deadline"], today), f'{g["deadline"]} · 목표: {g["role"]} 1곳 합격', ""),
+             ("주간 페이스", f'{g["load"]} / {g["cap"]}', "이번 주 지원·테스트·면접",
+              f'<div class="pp-bar"><i style="width:{width}%"></i></div>'),
+             ("진행 중 전형", f'{g["in_progress"]}곳', g["stages"] or "아직 없어요", ""),
+             ("알림 제외", f"{len(quiet)}건", rule_counts(quiet) or "아직 없어요", "")]
+    return '<div class="pp"><div class="pp-goal">' + "".join(
+        f'<div><div class="meta">{k}</div><div class="v">{esc(v)}</div>{bar}<div class="meta">{esc(m)}</div></div>'
+        for k, v, m, bar in cells) + "</div></div>"
+
+
+def task_html(title: str, sub: str, when: str, dday: str, why: str) -> str:
+    return (f'<div class="pp-task"><div><b>{esc(title)}</b><p class="meta">{esc(sub)}</p></div>'
+            f'<div><b>{esc(when)}</b><p class="meta">{esc(dday)}</p></div><p>{esc(why)}</p></div>')
+
+
+def actions_text(p: dict) -> str:
+    return " · ".join(ACTION_LABEL.get(a["name"], a["name"]) for a in p["approvals"])
+
+
+def show_briefing() -> None:
+    today = date.fromisoformat(today_iso)
+    st.caption(f"기준일 {today_iso} · 구직 마감일에서 거꾸로 계산해 지금 할 일만 승인을 요청해요")
+    st.title("오늘의 브리핑")
+    pend = be.pending()
+    try:
+        goal, jobs_ = goal_strip(be.ws, today), good_jobs(be.ws, today)
+        sched = schedule(be.ws, today, log, pend, jobs_)
+    except (ValueError, OSError) as e:   # 목표가 아직 없거나 파일 형식이 깨졌을 때도 승인할 일은 보여 준다
+        st.warning(f"목표·일정을 읽지 못했어요. 워크스페이스에서 목표를 저장해 주세요. ({str(e).splitlines()[0]})")
+        goal, jobs_, sched = None, [], []
+    if goal:
+        st.html(goal_html(goal, today))
+    left, right = st.columns([2, 1], gap="medium")
+    with left:
+        st.subheader("오늘의 할 일")
+        with st.container(border=True):
+            if pend:
+                p = pend[0]
+                meta = be.meta(p["event_id"])
+                why = f'<p style="margin-top:8px">{esc(p["why"][0])}</p>' if p.get("why") else ""
+                st.html(f'<div class="pp"><span class="pp-badge b-act">승인 필요</span><h3>{esc(subject_of(meta))}</h3>'
+                        f'<p class="meta">{esc(sender_of(meta))} · {esc(actions_text(p))}</p>{why}</div>')
+                st.button("검토하고 승인", type="primary", on_click=go, args=("승인 대기",))
+            else:
+                st.html('<div class="pp"><span class="pp-badge b-silent">지금 할 일 없음</span><h3>승인할 일이 없어요</h3>'
+                        '<p class="meta">할 일이 생기면 그때만 알려 드릴게요.</p></div>')
+        rows = [task_html(subject_of(be.meta(p["event_id"])), sender_of(be.meta(p["event_id"])), "승인 대기", "",
+                          actions_text(p)) for p in pend[1:]]
+        rows += [task_html(i["title"], "등록된 일정", day_label(i["date"]), d_day(i["date"], today), "")
+                 for i in todo_items(sched, today)]
+        if rows:
+            with st.container(border=True):
+                st.html(f'<div class="pp">{"".join(rows)}</div>')
+        st.subheader("지금 지원할 만한 공고")
+        with st.container(border=True):
+            if jobs_:
+                room = max(0, goal["cap"] - goal["load"])
+                why = "구직 마감 전에 전형이 끝나요 · " + (f"이번 주 {room}자리 남음" if room else "이번 주는 가득 찼어요")
+                st.html('<div class="pp">' + "".join(
+                    task_html(j["role"], j["company"], day_label(j["deadline"]) if j["deadline"] else "상시",
+                              d_day(j["deadline"], today) if j["deadline"] else "", why) for j in jobs_[:3]) + "</div>")
+            else:
+                st.html('<div class="pp"><p>아직 지원하지 않은 공고 중에 조건에 맞는 것이 없어요.</p>'
+                        '<p class="meta">지원하려는 공고를 워크스페이스에 넣으면 마감이 이른 순으로 보여 드려요.</p></div>')
+                st.button("공고 넣기", on_click=go, args=("워크스페이스",))
+    with right:
+        st.subheader("일정")
+        with st.container(border=True):
+            st.html('<div class="pp">' + ("".join(
+                f'<div class="pp-sched"><div class="d"><small>{d_day(i["date"], today)}</small>{i["date"].day}</div><div>'
+                f'<b>{esc(i["title"])}</b><p class="meta">{day_label(i["date"])}'
+                + (f' {esc(i["start"])}' + (f'~{esc(i["end"])}' if i["end"] else "") + " KST" if i["start"] else "")
+                + (f' · {esc(i["note"])}' if i["note"] else "") + "</p></div></div>" for i in sched[:5])
+                or '<p class="meta">다가오는 일정이 없어요.</p>') + "</div>")
+        st.subheader("조용히 넘긴 메일")
+        with st.container(border=True):
+            st.html(f'<div class="pp"><b>알림 제외한 메일 {len(quiet)}건</b>'
+                    f'<p class="meta">{esc(rule_counts(quiet)) or "아직 없어요"}</p></div>')
+            st.button("이유 보기", on_click=go, args=("알림 제외 내역",), disabled=not quiet)
+
+
+if page != "워크스페이스":
+    leave_setup(be)
+if page == "오늘의 브리핑":
+    show_briefing()
+elif page == "이력서 작성":
+    resume_workspace(be, seen, subject_of)
+elif page == "워크스페이스":
+    setup_workspace(be, date.fromisoformat(today_iso), go)
 
 # ---------------- 승인 카드 (CPA-25) ----------------
-with tab_ap:
+if page == "승인 대기":
+    st.title("승인 대기")
     pend = be.pending()
     if not pend:
         st.info("승인할 일이 없어요. 사이드바에서 메일을 도착시켜 보세요.")
@@ -488,7 +580,8 @@ with tab_ap:
                     finish(be, eid, all_decisions(reqs, "reject", why), "🚫 거절")
 
 # ---------------- 타임라인 (CPA-24) ----------------
-with tab_tl:
+if page == "타임라인":
+    st.title("타임라인")
     if not log:
         st.info("아직 기록이 없어요.")
     for r in reversed(log):
@@ -528,15 +621,19 @@ def silence_filter(rows: list[dict]) -> list[dict]:
     return [r for r in rows if r.get("revisit_at")] if pick == LATER else [r for r in rows if r.get("rule") == pick]
 
 
-with tab_si:
-    st.caption("알리지 않은 메일과 그 이유예요. '왜 안 알려줬어?'에 답하는 곳이에요.")
-    with st.expander("알림 제외 규칙: 언제 알리지 않나요?"):
-        st.html('<div class="pp"><dl class="pp-kv">' + "".join(
-            f'<dt>{esc(RULE_LABEL[k])}</dt><dd>{esc(v)} <code>{esc(k)}</code></dd>' for k, v in RULE_HELP.items()) + '</dl></div>')
-    if not quiet:
-        st.info("아직 알림에서 뺀 메일이 없어요.")
-    else:
-        for r in silence_filter(quiet):
+if page == "알림 제외 내역":
+    st.title("알림 제외 내역")
+    st.caption(f"알리지 않은 메일 {len(quiet)}건과 그 이유예요. '왜 안 알려줬어?'에 답하는 곳이에요.")
+    shown = silence_filter(quiet) if quiet else []
+    rows_col, rules_col = st.columns([2, 1], gap="medium")
+    with rules_col.container(border=True):
+        st.html('<div class="pp"><b>어떤 메일을 조용히 넘기나요</b><ul style="margin:12px 0 0;padding-left:18px">' + "".join(
+            f"<li><b>{esc(RULE_LABEL[k])}</b> {esc(v)}</li>" for k, v in RULE_HELP.items())
+            + '</ul><p class="meta" style="margin-top:12px">중복·쿨다운·전형 일정·주간 여력은 모델이 아니라 코드로 계산해요.</p></div>')
+    with rows_col:
+        if not quiet:
+            st.info("아직 알림에서 뺀 메일이 없어요.")
+        for r in shown:
             eid = event_id_of(r)
             evi = "".join(f'<div class="pp-evi">근거 <code>{esc(ev.get("path"))}</code> “{esc(ev.get("excerpt"))}”</div>'
                           for ev in r.get("evidence") or [])
@@ -545,10 +642,13 @@ with tab_si:
                         f'{revisit_html(r)}<span class="meta">{esc(short_ts(r.get("ts", "")))}</span></div>'
                         f'<div><div class="s">{esc(subject_of(be.meta(eid)))}</div><div class="r">{esc(reason_of(r))}</div>{evi}</div>'
                         f'<div>{badge_html(r)}</div></div>')
+                with st.expander("원문 보기"):
+                    st.text(be.body(eid) or "원문 파일이 없어요.")
                 show_trace(be, eid)
 
 # ---------------- 받은 메일 ----------------
-with tab_in:
+if page == "받은 메일":
+    st.title("받은 메일")
     if not seen:
         st.info("받은 메일이 없어요.")
     for eid in sorted(seen):

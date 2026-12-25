@@ -43,11 +43,11 @@ workspace/
 
 | 파일 | 필드 | 형식 | 누가 쓰나 | 누가 읽나 |
 | --- | --- | --- | --- | --- |
-| my/goal.md | target_role, job_search_deadline, weekly_capacity, confidence_target, regions, started_at, adjacent_roles, daily_hours, rest_days | 날짜·정수·0~1 실수·목록. daily_hours 기본 4(0 초과 24 이하), rest_days 기본 [sat, sun](mon~sun) | 사람 | check_timeline, check_capacity, compute_pace, strategist, 일정 충돌·가용 시간 도구 |
-| my/resume.md | frontmatter: source, name, target_role(원문 표기), career_level · 본문: 요약, 기술 스택, 경력, 프로젝트, 학력, 자격·어학, 수상, 활동, 링크, 확인 필요 | 문자열, 빈 값은 "" | python -m ingest (덮어쓰기) | jd-analyst, writer |
+| my/goal.md | target_role, job_search_deadline, weekly_capacity, confidence_target, regions, started_at, adjacent_roles, daily_hours, rest_days | 날짜·정수·0~1 실수·목록. daily_hours 기본 4(0 초과 24 이하), rest_days 기본 [sat, sun](mon~sun) | 사람·워크스페이스 화면(확정한 값만) | check_timeline, check_capacity, compute_pace, strategist, 일정 충돌·가용 시간 도구 |
+| my/resume.md | frontmatter: source, name, target_role(원문 표기), career_level · 본문: 요약, 기술 스택, 경력, 프로젝트, 학력, 자격·어학, 수상, 활동, 링크, 확인 필요 | 문자열, 빈 값은 "" | python -m ingest·워크스페이스 화면 (덮어쓰기) | jd-analyst, writer |
 | my/essays.md | frontmatter: source · 본문: `## 문항 제목` + 원문 그대로, 없으면 "(원문에 없음)" | 요약·번역 금지 | python -m ingest (resume.md와 항상 같이 덮어씀) | writer |
-| companies/*/company.md | name, type(startup·mid·large·public·unknown), cooldown_months | 없으면 null | 사람·replay | check_cooldown, strategist |
-| companies/*/jobs/*.md | title, role, posted, deadline, process_weeks, status(open·closed·unknown), source, source_hash | deadline null = 상시 | replay | check_duplicate, check_timeline, jd-analyst |
+| companies/*/company.md | name, type(startup·mid·large·public·unknown), cooldown_months | 없으면 null | 사람·replay·워크스페이스 화면 | check_cooldown, strategist |
+| companies/*/jobs/*.md | title, role, posted, deadline, process_weeks, status(open·closed·unknown), source, source_hash | deadline null = 상시. 화면에서 붙여 넣은 공고는 파일 이름이 `paste-<hash>`이고 source가 비어 있음 | replay·워크스페이스 화면 | check_duplicate, check_timeline, jd-analyst |
 | companies/*/applications/*.md | stage(document·test·interview1·interview2·final·offer), result(in_progress·rejected·offer·withdrawn), applied, updated, next_step_at | 같은 이름의 jobs 파일 필수. `next_step_at`은 예약 필드(아직 읽는 코드 없음) | replay·사람 | check_cooldown, check_duplicate, check_capacity(이번 주 applied), compute_pace |
 | companies/*/mail/*.md | received, sender, subject, job_id, source_hash | job_id는 null 가능, 예약 필드(아직 읽는 코드 없음) | replay | 에이전트(근거) |
 | inbox/*.md | kind(mail·job), received, company, sender, subject, title | 본문 = 원문 | 시나리오·재생 | 메인 에이전트 |

@@ -355,15 +355,16 @@ The order to show in a browser without an API key (demo mode). Run from the repo
 1. **Install and check** (first time only): `pip install -c requirements.lock.txt -e ".[dev,app]"` → `python -m wsformat.check` → `pytest -q` (no model is called, so no API key is needed)
 2. **Open the UI**: `streamlit run app/streamlit_app.py` → on the landing page, **Start with demo**
 3. **Deliver E13 first**: in the sidebar "new incoming email or posting," the first email `E13 · [코어웍스] 서류 전형 합격 및 1차 면접 일정 안내` (selected by default) → **Deliver email**. The interview overlaps another company's assignment, so it shows a rescheduling reply card with 3 alternative slots, the draft, and "What the agent did" (plan · subagents · evidence).
-   - To see several at once, press **Deliver all remaining emails**. Emails that need approval go to the pending-approval tab; the rest go to the silenced list with their rules and evidence.
+   - To see several at once, press **Deliver all remaining emails**. Emails that need approval go to the pending-approval screen; the rest go to the silenced list with their rules and evidence.
    - To see E07 (same email, the non-overlapping case: acceptance reply + calendar card), press **Start over** in the sidebar and deliver E07 first. E13 and E07 share the same original, so when both arrive the later one is silenced as a duplicate.
 4. **Try approve and reject**: on the card, "Approve N and send" / "Edit and approve" (dates and recipient can be edited; the draft file path is locked) / "Reject…" → check the timeline and the silenced list (rule chip filter, "revisit" badge). If the recipient is changed to anything other than the original sender, the simulated send is blocked, the event approved alongside it is not registered either, and the card stays pending.
-5. **Real agent mode (optional)**: before turning it on, check that your Anthropic workspace still has **API usage limit and credits**. If the limit is exhausted, a notice appears on screen and demo mode remains available. Change the reference date in the sidebar "decision reference date" (default 2026-12-14).
-6. **Reset**: real agent mode and `agent.replay` modify files in `workspace/` (demo mode does not). To restore the initial state: `git restore workspace && git clean -fdx workspace`.
+5. **Workspace**: open **워크스페이스** from the top menu, paste a job posting and set your goal, correct the company, role and deadline on the review screen, then confirm to save. Demo mode saves to a temporary copy and leaves `workspace/` unchanged. Real agent mode can also read a résumé file (uses the model).
+6. **Real agent mode (optional)**: before turning it on, check that your Anthropic workspace still has **API usage limit and credits**. If the limit is exhausted, a notice appears on screen and demo mode remains available. Change the reference date in the sidebar "decision reference date" (default 2026-12-14).
+7. **Reset**: real agent mode and `agent.replay` modify files in `workspace/` (demo mode does not). To restore the initial state: `git restore workspace && git clean -fdx workspace`.
 
 ### Tailoring the résumé to a posting
 
-Select **이력서 작성** on the home screen or in the daily briefing and choose a posting. Previewing demo postings leaves delivery order and approvals unchanged. This feature was excluded from the hackathon evaluation.
+Select **이력서 작성** on the home screen or in the top menu and choose a posting. Previewing demo postings leaves delivery order and approvals unchanged. This feature was excluded from the hackathon evaluation.
 
 In the demo, choose **Deliver all remaining emails → Received emails → Stellarlab posting → Refine résumé**.
 Pick up to 3 keywords that appear in both the posting and your experience or projects, and a one-line summary with supporting experience is shown.

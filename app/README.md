@@ -22,6 +22,8 @@ streamlit run app/streamlit_app.py
 ## 파일
 
 - `streamlit_app.py`: 화면
+- `briefing.py`: 오늘의 브리핑에 보여 줄 값(목표·페이스·공고·일정)
+- `setup_panel.py`: 워크스페이스 화면(입력 → 확인 → 저장). 저장은 `src/agent/onboarding.py`
 - `backend.py`: `DemoBackend`·`LocalBackend`(같은 메서드·반환 모양)와 화면용 순수 함수
 - `demo/mails.json`: 데모 메일·공고 9건과 데모 판단
 - `assets/`: 로고(`passport.svg`)·마스코트(`passport-mark.svg`)

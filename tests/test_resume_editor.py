@@ -35,6 +35,7 @@ def test_demo_editor(monkeypatch, tmp_path):
     at.session_state["entered"] = True
     at.run()
     next(b for b in at.button if b.label == "남은 메일 전부 도착").click().run()
+    at.radio(key="page").set_value("받은 메일").run()
     at.checkbox(key="resume-demo-demo-e01").check().run()
     assert not at.exception and at.multiselect[0].value
     next(b for b in at.selectbox if b.label == "문체").select("기술 중심").run()

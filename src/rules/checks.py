@@ -376,6 +376,24 @@ def in_progress_company(ev: InboxEvent, workspace=None) -> CompanyFolder | None:
     return None
 
 
+def _week_load(t: date, base, companies: dict) -> tuple[int, list[str], CalendarWeek | None, date]:
+    """(캘린더 부하, 이번 주 지원 파일들, 주 파일, 월요일). check_capacity·week_load 가 같이 쓴다."""
+    mon = t - timedelta(days=t.weekday())
+    week = load_week(base, mon)
+    doc_cos = {i.company for i in week.items if i.kind == "document"} if week else set()
+    applied = [company_rel(c, "applications", f"{j}.md")
+               for c in companies.values() for j, a in c.applications.items()
+               if mon <= a.applied <= mon + timedelta(days=6) and c.slug not in doc_cos]
+    return week.load() if week else 0, applied, week, mon
+
+
+def week_load(today: str | date, *, workspace=None) -> tuple[int, int]:
+    """(이번 주 부하, 주간 한도). 화면의 "주간 페이스"가 check_capacity 와 같은 값을 보이게 한다 (CPA-132)."""
+    base = wsf.root(workspace)
+    cal_load, applied, _, _ = _week_load(wsf.parse_date(today), base, load_companies(base))
+    return cal_load + len(applied), load_goal(base).weekly_capacity
+
+
 def check_capacity(today: str, event_path: str | None = None, *, workspace=None) -> GateResult:
     """이번 주 부하가 weekly_capacity 이상인지 확인한다.
 
@@ -389,9 +407,8 @@ def check_capacity(today: str, event_path: str | None = None, *, workspace=None)
         t = wsf.parse_date(today)
         base = wsf.root(workspace)
         cap = load_goal(base).weekly_capacity
-        mon = t - timedelta(days=t.weekday())
-        week = load_week(base, mon)
         companies = load_companies(base)
+        cal_load, applied, week, mon = _week_load(t, base, companies)
         hit = None
         if event_path:
             ev, _, r = read_event(event_path, workspace)
@@ -404,11 +421,6 @@ def check_capacity(today: str, event_path: str | None = None, *, workspace=None)
         apps = [company_rel(hit, "applications", f"{j}.md") for j, a in hit.applications.items() if a.result == "in_progress"]
         return _gr(False, "CAPACITY", f"{hit.company.name} 진행 중 전형 메일이라 주간 여력과 무관하게 통과", [r] + apps)
     sun = mon + timedelta(days=6)
-    cal_load = week.load() if week else 0
-    doc_cos = {i.company for i in week.items if i.kind == "document"} if week else set()
-    applied = [company_rel(c, "applications", f"{j}.md")
-               for c in companies.values() for j, a in c.applications.items()
-               if mon <= a.applied <= sun and c.slug not in doc_cos]
     load = cal_load + len(applied)
     blocked = load >= cap
     detail = f" (일정 {cal_load} + 이번 주 지원 {len(applied)})" if applied else ""
